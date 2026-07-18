@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="可无限延展的 Level 0 后室地图生成器。"
+    />
+    <title>Level 0 Atlas</title>
+    <link rel="stylesheet" href="styles.css?v=sound-visual-v18" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand" aria-label="Level 0 Atlas">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <p class="eyebrow" data-i18n="eyebrow">INFINITE SPACE STUDY</p>
+            <h1>LEVEL 0 ATLAS</h1>
+          </div>
+        </div>
+
+        <form class="seed-controls" id="seedForm">
+          <label class="sr-only" for="seedInput">地图种子</label>
+          <input
+            id="seedInput"
+            name="seed"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            value="level-0-liminal"
+          />
+          <button type="submit" data-i18n="apply">应用</button>
+          <button type="button" id="randomSeedButton" data-i18n="random">随机</button>
+          <button type="button" id="followButton" data-i18n="focus">定位</button>
+        </form>
+      </header>
+
+      <main class="workspace">
+        <section class="map-region" aria-label="Level 0 地图">
+          <canvas id="mapCanvas"></canvas>
+          <canvas id="fogCanvas" aria-hidden="true"></canvas>
+          <canvas id="noiseCanvas" aria-hidden="true"></canvas>
+
+          <div class="map-readout" aria-live="polite">
+            <span id="coordinateReadout">X +0000 / Y +0000</span>
+            <span id="nearbyReadout">0 WALL SEGMENTS</span>
+          </div>
+          <div id="hoverReadout" class="hover-readout" hidden>
+            <span id="hoverZoneLabel">--</span>
+            <span id="hoverCoordinateLabel">--</span>
+          </div>
+          <label class="vision-toggle" for="perspectiveToggle">
+            <span data-i18n="perspective">X-RAY</span>
+            <input
+              id="perspectiveToggle"
+              type="checkbox"
+              aria-label="X-RAY"
+            />
+            <span class="vision-toggle-track" aria-hidden="true"></span>
+          </label>
+
+          <div class="move-pad" aria-label="移动控制">
+            <button type="button" class="move-button north" data-move="north" aria-label="向上移动" title="向上移动">^</button>
+            <button type="button" class="move-button west" data-move="west" aria-label="向左移动" title="向左移动">&lt;</button>
+            <button type="button" class="move-button south" data-move="south" aria-label="向下移动" title="向下移动">v</button>
+            <button type="button" class="move-button east" data-move="east" aria-label="向右移动" title="向右移动">&gt;</button>
+          </div>
+        </section>
+
+        <aside class="status-panel" aria-label="地图状态">
+          <div class="sidebar-tabs" role="tablist" aria-label="侧边栏视图">
+            <button
+              type="button"
+              class="sidebar-tab is-active"
+              role="tab"
+              aria-selected="true"
+              aria-controls="telemetryPanel"
+              data-sidebar-tab="telemetry"
+              data-i18n="telemetry"
+            >
+              MAP TELEMETRY
+            </button>
+            <button
+              type="button"
+              class="sidebar-tab"
+              role="tab"
+              aria-selected="false"
+              aria-controls="diagnosticsPanel"
+              data-sidebar-tab="diagnostics"
+              data-i18n="diagnostics"
+            >
+              ADVANCED DIAGNOSTICS
+            </button>
+            <button
+              type="button"
+              class="sidebar-tab"
+              role="tab"
+              aria-selected="false"
+              aria-controls="configurationPanel"
+              data-sidebar-tab="configuration"
+              data-i18n="configuration"
+            >
+              CONFIGURATION
+            </button>
+          </div>
+
+          <section
+            class="sidebar-view is-active telemetry-section"
+            id="telemetryPanel"
+            role="tabpanel"
+            data-sidebar-panel="telemetry"
+          >
+            <p class="panel-label" data-i18n="telemetry">MAP TELEMETRY</p>
+            <dl class="telemetry-list">
+              <div>
+                <dt data-i18n="seed">SEED</dt>
+                <dd id="seedReadout">level-0-liminal</dd>
+              </div>
+              <div>
+                <dt data-i18n="position">POSITION</dt>
+                <dd id="positionReadout">+0, +0</dd>
+              </div>
+              <div>
+                <dt data-i18n="playerZone">PLAYER ZONE</dt>
+                <dd id="zoneReadout">OFFICE GRID</dd>
+              </div>
+              <div>
+                <dt data-i18n="hoverZone">HOVER ZONE</dt>
+                <dd id="hoverZoneReadout">--</dd>
+              </div>
+              <div>
+                <dt data-i18n="zoom">ZOOM</dt>
+                <dd id="zoomReadout">32 px</dd>
+              </div>
+              <div>
+                <dt data-i18n="viewport">VIEWPORT</dt>
+                <dd id="viewportReadout">0 x 0 tiles</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section
+            class="sidebar-view diagnostics-section"
+            id="diagnosticsPanel"
+            role="tabpanel"
+            data-sidebar-panel="diagnostics"
+            hidden
+          >
+            <p class="panel-label" data-i18n="diagnostics">ADVANCED DIAGNOSTICS</p>
+            <dl>
+              <div>
+                <dt data-i18n="chunk">CHUNK</dt>
+                <dd id="chunkReadout">+0, +0</dd>
+              </div>
+              <div>
+                <dt data-i18n="biomeCoordinates">BIOME COORDINATES</dt>
+                <dd id="regionReadout">+0, +0</dd>
+              </div>
+              <div>
+                <dt data-i18n="wallColumnStats">WALL / COLUMN STATS</dt>
+                <dd id="wallStatsReadout">0 / 0</dd>
+              </div>
+              <div>
+                <dt data-i18n="performance">PERFORMANCE</dt>
+                <dd id="performanceReadout">0.0 ms</dd>
+              </div>
+              <div>
+                <dt data-i18n="renderRate">RENDER RATE</dt>
+                <dd id="renderRateReadout">WEB SYNC / -- FPS</dd>
+              </div>
+              <div>
+                <dt data-i18n="movement">MOVEMENT</dt>
+                <dd id="movementReadout">WALK / 100%</dd>
+              </div>
+              <div>
+                <dt data-i18n="noise">NOISE</dt>
+                <dd id="noiseReadout">48% / 6.0 tiles / 0 wall hits / 0 echoes</dd>
+              </div>
+            </dl>
+            <div class="topology-note">
+              <span class="note-symbol" aria-hidden="true"></span>
+              <p data-i18n="topology">SHARED EDGE TOPOLOGY</p>
+            </div>
+          </section>
+
+          <section
+            class="sidebar-view configuration-section"
+            id="configurationPanel"
+            role="tabpanel"
+            data-sidebar-panel="configuration"
+            hidden
+          >
+            <p class="panel-label" data-i18n="configuration">CONFIGURATION</p>
+            <form class="world-settings" id="worldSettingsForm">
+              <label class="setting-field" for="languageSelect">
+                <span data-i18n="language">Language</span>
+                <select id="languageSelect" aria-label="Language">
+                  <option value="zh" selected>简体中文</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+              <label class="setting-field" for="renderRateSelect">
+                <span data-i18n="renderRate">RENDER RATE</span>
+                <select id="renderRateSelect" aria-label="Render rate">
+                  <option value="web" selected data-i18n="webSync">WEB SYNC</option>
+                  <option value="30">30 FPS</option>
+                  <option value="60">60 FPS</option>
+                  <option value="120">120 FPS</option>
+                  <option value="custom" data-i18n="custom">CUSTOM</option>
+                </select>
+              </label>
+              <label
+                class="setting-field"
+                id="customFrameRateField"
+                for="customFrameRateInput"
+                hidden
+              >
+                <span data-i18n="customFrameRate">CUSTOM FPS</span>
+                <input
+                  id="customFrameRateInput"
+                  type="number"
+                  min="1"
+                  max="240"
+                  step="1"
+                  value="75"
+                  inputmode="numeric"
+                />
+              </label>
+              <label class="setting-field" for="audioToggle">
+                <span data-i18n="sound">SOUND</span>
+                <span class="sound-toggle-control">
+                  <input id="audioToggle" type="checkbox" checked />
+                  <output id="audioToggleValue" data-i18n="soundOn">ON</output>
+                </span>
+              </label>
+              <label class="setting-field" for="audioVolumeInput">
+                <span data-i18n="soundVolume">SOUND VOLUME</span>
+                <span class="range-control">
+                  <input
+                    id="audioVolumeInput"
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="55"
+                  />
+                  <output id="audioVolumeValue">55%</output>
+                </span>
+              </label>
+              <label class="setting-field" for="chunkSizeSelect">
+                <span data-i18n="cellBlock">CELL BLOCK</span>
+                <select id="chunkSizeSelect" name="chunkSize">
+                  <option value="12" data-i18n="widePreset">WIDE / 12 x 12</option>
+                  <option value="6" selected data-i18n="narrowPreset">NARROW / 6 x 6</option>
+                </select>
+              </label>
+
+              <fieldset class="setting-group">
+                <legend data-i18n="biomeProbabilities">BIOME PROBABILITIES</legend>
+                <div class="biome-range-grid">
+                  <label class="biome-range-field" for="officeProbability">
+                    <span data-i18n="officeBiome">OFFICE GRID</span>
+                    <span class="range-control">
+                      <input id="officeProbability" name="officeProbability" type="range" min="0" max="4" step="1" value="4" />
+                      <output id="officeProbabilityValue">HIGH</output>
+                    </span>
+                  </label>
+                  <label class="biome-range-field" for="mazeProbability">
+                    <span data-i18n="mazeBiome">MAZE BLOCK</span>
+                    <span class="range-control">
+                      <input id="mazeProbability" name="mazeProbability" type="range" min="0" max="4" step="1" value="2" />
+                      <output id="mazeProbabilityValue">MEDIUM</output>
+                    </span>
+                  </label>
+                  <label class="biome-range-field" for="columnsProbability">
+                    <span data-i18n="columnsBiome">COLUMN HALL</span>
+                    <span class="range-control">
+                      <input id="columnsProbability" name="columnsProbability" type="range" min="0" max="4" step="1" value="1" />
+                      <output id="columnsProbabilityValue">LOW</output>
+                    </span>
+                  </label>
+                  <label class="biome-range-field" for="denseProbability">
+                    <span data-i18n="denseBiome">DENSE PARTITIONS</span>
+                    <span class="range-control">
+                      <input id="denseProbability" name="denseProbability" type="range" min="0" max="4" step="1" value="4" />
+                      <output id="denseProbabilityValue">HIGH</output>
+                    </span>
+                  </label>
+                  <label class="biome-range-field" for="atriumProbability">
+                    <span data-i18n="atriumBiome">OPEN HALL</span>
+                    <span class="range-control">
+                      <input id="atriumProbability" name="atriumProbability" type="range" min="0" max="4" step="1" value="3" />
+                      <output id="atriumProbabilityValue">HIGH</output>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <fieldset class="setting-group">
+                <legend data-i18n="biomeScales">BIOME SCALES</legend>
+                <div class="biome-range-grid">
+                  <label class="biome-range-field" for="officeSize">
+                    <span data-i18n="officeBiome">OFFICE GRID</span>
+                    <span class="range-control">
+                      <input id="officeSize" name="officeSize" type="range" min="1" max="5" step="1" value="3" />
+                      <output id="officeSizeValue">MEDIUM</output>
+                    </span>
+                  </label>
+                  <label class="biome-range-field" for="mazeSize">
+                    <span data-i18n="mazeBiome">MAZE BLOCK</span>
+                    <span class="range-control">
+                      <input id="mazeSize" name="mazeSize" type="range" min="1" max="5" step="1" value="3" />
+                      <output id="mazeSizeValue">MEDIUM</output>
+                    </span>
+                  </label>
+                  <label class="biome-range-field" for="columnsSize">
+                    <span data-i18n="columnsBiome">COLUMN HALL</span>
+                    <span class="range-control">
+                      <input id="columnsSize" name="columnsSize" type="range" min="1" max="5" step="1" value="3" />
+                      <output id="columnsSizeValue">MEDIUM</output>
+                    </span>
+                  </label>
+                  <label class="biome-range-field" for="denseSize">
+                    <span data-i18n="denseBiome">DENSE PARTITIONS</span>
+                    <span class="range-control">
+                      <input id="denseSize" name="denseSize" type="range" min="1" max="5" step="1" value="3" />
+                      <output id="denseSizeValue">MEDIUM</output>
+                    </span>
+                  </label>
+                  <label class="biome-range-field" for="atriumSize">
+                    <span data-i18n="atriumBiome">OPEN HALL</span>
+                    <span class="range-control">
+                      <input id="atriumSize" name="atriumSize" type="range" min="1" max="5" step="1" value="3" />
+                      <output id="atriumSizeValue">MEDIUM</output>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <button type="submit" class="settings-apply" data-i18n="updateWorld">UPDATE WORLD</button>
+            </form>
+          </section>
+        </aside>
+      </main>
+    </div>
+
+    <script src="app.js?v=noise-motion-v25"></script>
+  </body>
+</html>

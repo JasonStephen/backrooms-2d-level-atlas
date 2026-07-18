@@ -1,0 +1,4275 @@
+"use strict";
+
+let CHUNK_SIZE = 6;
+const CHUNK_INSET = 1;
+let CHUNK_ORIGIN_OFFSET = CHUNK_SIZE / 2;
+const BIOME_SITE_SPAN = 6;
+const BIOME_SITE_JITTER = 2;
+const BIOME_TYPES = ["office", "maze", "columns", "dense", "atrium"];
+const BIOME_PROBABILITY_WEIGHTS = [0, 5, 10, 20, 30];
+const BIOME_SIZE_RATIOS = [0, 0.12, 0.28, 0.5, 0.75, 1];
+const COLUMN_SIZE_RATIOS = [0, 0.05, 0.12, 0.28, 0.55, 1];
+const DEFAULT_BIOME_PROBABILITY_LEVELS = {
+  office: 4,
+  maze: 2,
+  columns: 1,
+  dense: 4,
+  atrium: 3,
+};
+const DEFAULT_BIOME_SIZE_LEVELS = {
+  office: 3,
+  maze: 3,
+  columns: 3,
+  dense: 3,
+  atrium: 3,
+};
+const MAZE_CELL_SIZE = 2;
+const DENSE_CELL_SIZE = 3;
+const MAZE_PASSAGE_WIDTH = 2;
+const DENSE_PASSAGE_WIDTH = 3;
+const COLUMN_NARROW_CORE_RATIO = 0.25;
+const OFFICE_EXTRA_DIVIDER_CHANCE = 0.1;
+const MIN_DOOR_WIDTH = 2;
+const MAX_DOOR_WIDTH = 3;
+const VISION_RADIUS = 8;
+const VISION_BASE_RAY_COUNT = 192;
+const VISION_VERTEX_RAY_OFFSET = 0.0004;
+const VISION_SURFACE_OFFSET = 0.004;
+const VISION_EDGE_FADE_DISTANCE = 0.65;
+const MAX_EXPLORED_TILES = 30000;
+const EXPLORED_FOG_OPACITY = 0.25;
+const EXPLORED_FOG_CLEAR_ALPHA = 1 - EXPLORED_FOG_OPACITY;
+const INITIAL_ZOOM = 31;
+const MIN_ZOOM = INITIAL_ZOOM * 0.67;
+const MAX_ZOOM = 82;
+const ZOOM_EASING_SPEED = 14;
+const PILLAR_HIDE_ZOOM = MIN_ZOOM + 0.01;
+const PLAYER_STEP = 0.25;
+const PLAYER_RADIUS = 0.18;
+const PILLAR_HALF_SIZE = 0.21;
+const WALL_HALF_THICKNESS = 0.15;
+const PLAYER_MAX_SPEED = 3.4;
+const PLAYER_ACCELERATION = 16;
+const PLAYER_DECELERATION = 22;
+const MAX_COLLISION_STEP = 0.07;
+const MOVEMENT_PROFILES = {
+  crouch: {
+    speedMultiplier: 0.5,
+    noise: 0.18,
+    range: 3.5,
+    stepDistance: 0.72,
+    tone: 96,
+  },
+  walk: {
+    speedMultiplier: 1,
+    noise: 0.48,
+    range: 6,
+    stepDistance: 0.62,
+    tone: 118,
+  },
+  sprint: {
+    speedMultiplier: 1.5,
+    noise: 1,
+    range: 10,
+    stepDistance: 0.48,
+    tone: 152,
+  },
+};
+const SOUND_RAY_COUNT = 48;
+const SOUND_RAY_STEP = 0.14;
+const SOUND_WALL_TRANSMISSION = 0.25;
+const SOUND_REFLECTION_MULTIPLIER = 0.18;
+const SOUND_DISTANCE_DECAY = 0.11;
+const SOUND_MIN_ENERGY = 0.035;
+const SOUND_MAX_BOUNCES = 1;
+const SOUND_MAX_SEGMENTS = SOUND_RAY_COUNT * (SOUND_MAX_BOUNCES + 2);
+const SOUND_EVENT_LIFETIME = 1250;
+const SOUND_MAX_EVENTS = 3;
+const NOISE_HIGHLIGHT_MIN_SPEED = 0.025;
+const NOISE_RETRACTION_DURATION = 280;
+const MAX_CACHED_CHUNKS = 360;
+const MAX_CACHED_REGIONS = 96;
+const MAX_CACHED_MAZES = 32;
+const MAX_CACHED_DENSE_PLANS = 32;
+const MAX_CACHED_STATIC_LAYERS = 72;
+const MAX_CACHED_STATIC_LAYER_PIXELS = 12_000_000;
+
+const ZONE_LABELS = {
+  office: { en: "OFFICE GRID", zh: "办公室网格" },
+  maze: { en: "MAZE BLOCK", zh: "迷宫区" },
+  columns: { en: "COLUMN HALL", zh: "柱厅" },
+  dense: { en: "DENSE PARTITIONS", zh: "密集隔断区" },
+  atrium: { en: "OPEN HALL", zh: "大开间" },
+};
+
+const I18N = {
+  en: {
+    eyebrow: "INFINITE SPACE STUDY",
+    language: "Language",
+    apply: "APPLY",
+    random: "RANDOM",
+    focus: "FOCUS",
+    perspective: "X-RAY",
+    telemetry: "MAP TELEMETRY",
+    seed: "SEED",
+    position: "POSITION",
+    chunk: "CHUNK",
+    playerZone: "PLAYER ZONE",
+    hoverZone: "HOVER ZONE",
+    zoom: "ZOOM",
+    viewport: "VIEWPORT",
+    diagnostics: "ADVANCED DIAGNOSTICS",
+    configuration: "CONFIGURATION",
+    biomeCoordinates: "BIOME COORDINATES",
+    wallColumnStats: "WALL / COLUMN STATS",
+    performance: "PERFORMANCE",
+    cache: "CACHE",
+    cellBlock: "CELL BLOCK",
+    renderRate: "RENDER RATE",
+    movement: "MOVEMENT",
+    noise: "NOISE",
+    crouch: "CROUCH",
+    walk: "WALK",
+    sprint: "SPRINT",
+    sound: "SOUND",
+    soundOn: "ON",
+    soundOff: "OFF",
+    soundVolume: "SOUND VOLUME",
+    noiseTiles: "tiles",
+    wallHits: "wall hits",
+    echoes: "echoes",
+    webSync: "WEB SYNC",
+    custom: "CUSTOM",
+    customFrameRate: "CUSTOM FPS",
+    widePreset: "WIDE / 12 x 12",
+    narrowPreset: "NARROW / 6 x 6",
+    biomeProbabilities: "BIOME PROBABILITIES",
+    biomeScales: "BIOME SCALES",
+    officeBiome: "OFFICE GRID",
+    mazeBiome: "MAZE BLOCK",
+    columnsBiome: "COLUMN HALL",
+    denseBiome: "DENSE PARTITIONS",
+    atriumBiome: "OPEN HALL",
+    probabilityNone: "NONE",
+    probabilityLow: "LOW",
+    probabilityMedium: "MEDIUM",
+    probabilityHigh: "HIGH",
+    probabilityVeryHigh: "VERY HIGH",
+    sizeTiny: "TINY",
+    sizeSmall: "SMALL",
+    sizeMedium: "MEDIUM",
+    sizeLarge: "LARGE",
+    sizeHuge: "HUGE",
+    updateWorld: "UPDATE WORLD",
+    topology: "SHARED EDGE TOPOLOGY",
+    walls: "WALLS",
+    columns: "COLUMNS",
+    tiles: "tiles",
+  },
+  zh: {
+    eyebrow: "无限空间研究",
+    language: "语言",
+    apply: "应用",
+    random: "随机",
+    focus: "定位",
+    perspective: "透视",
+    telemetry: "地图遥测",
+    seed: "种子",
+    position: "位置",
+    chunk: "区块",
+    playerZone: "角色群系",
+    hoverZone: "悬停群系",
+    zoom: "缩放",
+    viewport: "视野",
+    diagnostics: "高级诊断",
+    configuration: "配置",
+    biomeCoordinates: "群系坐标",
+    wallColumnStats: "墙体 / 柱子统计",
+    performance: "性能",
+    cache: "缓存",
+    cellBlock: "单元区块",
+    renderRate: "渲染帧率",
+    movement: "移动状态",
+    noise: "噪音",
+    crouch: "潜行",
+    walk: "步行",
+    sprint: "奔跑",
+    sound: "声音",
+    soundOn: "开启",
+    soundOff: "关闭",
+    soundVolume: "音量",
+    noiseTiles: "格",
+    wallHits: "次墙体",
+    echoes: "次反射",
+    webSync: "网页同步",
+    custom: "自定义",
+    customFrameRate: "自定义帧率",
+    widePreset: "宽裕 / 12 x 12",
+    narrowPreset: "狭窄 / 6 x 6",
+    biomeProbabilities: "群系概率",
+    biomeScales: "群系规模",
+    officeBiome: "办公室网格",
+    mazeBiome: "迷宫区",
+    columnsBiome: "柱厅",
+    denseBiome: "密集隔断区",
+    atriumBiome: "大开间",
+    probabilityNone: "无",
+    probabilityLow: "低",
+    probabilityMedium: "中",
+    probabilityHigh: "高",
+    probabilityVeryHigh: "很高",
+    sizeTiny: "极小",
+    sizeSmall: "小",
+    sizeMedium: "中",
+    sizeLarge: "大",
+    sizeHuge: "极大",
+    updateWorld: "更新世界",
+    topology: "共享边拓扑",
+    walls: "面墙",
+    columns: "根柱",
+    tiles: "格",
+  },
+};
+
+const FLOOR_PALETTES = {
+  office: ["#b19b30", "#bba536", "#a8912c", "#c3ad3d", "#a18e2c"],
+  maze: ["#9c8b2a", "#aa9631", "#b39e34", "#968629", "#bba43d"],
+  columns: ["#9a9835", "#a6a73a", "#b0af43", "#929332", "#b9b148"],
+  dense: ["#b39b2d", "#bd9f31", "#a88f29", "#c5a83a", "#aa922a"],
+  atrium: ["#c4ad3d", "#bba137", "#cfb948", "#af982f", "#c0a738"],
+};
+
+const canvas = document.querySelector("#mapCanvas");
+const context = canvas.getContext("2d");
+const fogCanvas = document.querySelector("#fogCanvas");
+const fogContext = fogCanvas.getContext("2d");
+const noiseCanvas = document.querySelector("#noiseCanvas");
+const noiseContext = noiseCanvas.getContext("2d");
+const mapRegion = document.querySelector(".map-region");
+const seedForm = document.querySelector("#seedForm");
+const seedInput = document.querySelector("#seedInput");
+const randomSeedButton = document.querySelector("#randomSeedButton");
+const followButton = document.querySelector("#followButton");
+const coordinateReadout = document.querySelector("#coordinateReadout");
+const nearbyReadout = document.querySelector("#nearbyReadout");
+const seedReadout = document.querySelector("#seedReadout");
+const positionReadout = document.querySelector("#positionReadout");
+const chunkReadout = document.querySelector("#chunkReadout");
+const zoneReadout = document.querySelector("#zoneReadout");
+const hoverZoneReadout = document.querySelector("#hoverZoneReadout");
+const zoomReadout = document.querySelector("#zoomReadout");
+const viewportReadout = document.querySelector("#viewportReadout");
+const regionReadout = document.querySelector("#regionReadout");
+const wallStatsReadout = document.querySelector("#wallStatsReadout");
+const performanceReadout = document.querySelector("#performanceReadout");
+const renderRateReadout = document.querySelector("#renderRateReadout");
+const hoverReadout = document.querySelector("#hoverReadout");
+const hoverZoneLabel = document.querySelector("#hoverZoneLabel");
+const hoverCoordinateLabel = document.querySelector("#hoverCoordinateLabel");
+const perspectiveToggle = document.querySelector("#perspectiveToggle");
+const moveButtons = document.querySelectorAll("[data-move]");
+const sidebarTabs = document.querySelectorAll("[data-sidebar-tab]");
+const sidebarPanels = document.querySelectorAll("[data-sidebar-panel]");
+const worldSettingsForm = document.querySelector("#worldSettingsForm");
+const renderRateSelect = document.querySelector("#renderRateSelect");
+const customFrameRateField = document.querySelector("#customFrameRateField");
+const customFrameRateInput = document.querySelector("#customFrameRateInput");
+const audioToggle = document.querySelector("#audioToggle");
+const audioToggleReadout = document.querySelector("#audioToggleValue");
+const audioVolumeInput = document.querySelector("#audioVolumeInput");
+const audioVolumeReadout = document.querySelector("#audioVolumeValue");
+const chunkSizeSelect = document.querySelector("#chunkSizeSelect");
+const biomeProbabilityInputs = Object.fromEntries(
+  BIOME_TYPES.map((type) => [
+    type,
+    document.querySelector(`#${type}Probability`),
+  ]),
+);
+const biomeSizeInputs = Object.fromEntries(
+  BIOME_TYPES.map((type) => [type, document.querySelector(`#${type}Size`)]),
+);
+const biomeProbabilityReadouts = Object.fromEntries(
+  BIOME_TYPES.map((type) => [
+    type,
+    document.querySelector(`#${type}ProbabilityValue`),
+  ]),
+);
+const biomeSizeReadouts = Object.fromEntries(
+  BIOME_TYPES.map((type) => [
+    type,
+    document.querySelector(`#${type}SizeValue`),
+  ]),
+);
+const languageSelect = document.querySelector("#languageSelect");
+const movementReadout = document.querySelector("#movementReadout");
+const noiseReadout = document.querySelector("#noiseReadout");
+
+const state = {
+  seed: seedInput.value.trim(),
+  seedHash: 0,
+  playerX: 0.5,
+  playerY: 0.5,
+  cameraX: 0.5,
+  cameraY: 0.5,
+  zoom: INITIAL_ZOOM,
+  width: 0,
+  height: 0,
+  dpr: 1,
+  dragging: false,
+  dragPointerId: null,
+  dragStartX: 0,
+  dragStartY: 0,
+  dragCameraX: 0,
+  dragCameraY: 0,
+  zoomTarget: INITIAL_ZOOM,
+  zoomAnimationFrame: 0,
+  zoomAnimationLastTimestamp: 0,
+  zoomAnimationToken: 0,
+  zoomAnchorWorldX: 0.5,
+  zoomAnchorWorldY: 0.5,
+  zoomAnchorScreenX: 0,
+  zoomAnchorScreenY: 0,
+  hover: null,
+  renderQueued: false,
+  renderFrameRate: 0,
+  lastRenderTimestamp: 0,
+  renderActualFps: 0,
+  movingDirections: new Set(),
+  movementFrame: 0,
+  movementLastTimestamp: 0,
+  playerVelocityX: 0,
+  playerVelocityY: 0,
+  crouching: false,
+  sprinting: false,
+  movementNoiseDistance: 0,
+  noiseLastEvent: null,
+  noiseEvents: [],
+  noiseField: null,
+  noiseFieldSignature: "",
+  noiseDisplayField: null,
+  noiseDisplayOriginX: 0.5,
+  noiseDisplayOriginY: 0.5,
+  noiseRetractionStartedAt: null,
+  noiseRetractionFrame: 0,
+  audioEnabled: audioToggle.checked,
+  audioVolume: clamp(Number(audioVolumeInput.value) || 0, 0, 100) / 100,
+  audioContext: null,
+  perspectiveMode: false,
+  visibleTiles: new Set(),
+  visibilityRays: [],
+  exploredTiles: new Map(),
+  visibilitySignature: "",
+  language: languageSelect.value,
+  chunkCache: new Map(),
+  regionCache: new Map(),
+  mazeCache: new Map(),
+  denseCache: new Map(),
+  staticChunkLayerCache: new Map(),
+  staticChunkLayerPixels: 0,
+  biomeProbabilityLevels: { ...DEFAULT_BIOME_PROBABILITY_LEVELS },
+  biomeSizeLevels: { ...DEFAULT_BIOME_SIZE_LEVELS },
+  biomeWeights: normalizeBiomeWeights(DEFAULT_BIOME_PROBABILITY_LEVELS),
+  renderWallCount: 0,
+  renderFreePillarCount: 0,
+  renderTileWidth: 0,
+  renderTileHeight: 0,
+  renderDurationMs: 0,
+};
+
+function hashText(value) {
+  let hash = 0x811c9dc5;
+
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x7feb352d);
+  hash ^= hash >>> 15;
+  hash = Math.imul(hash, 0x846ca68b);
+  hash ^= hash >>> 16;
+  return hash >>> 0;
+}
+
+function mulberry32(seed) {
+  let value = seed >>> 0;
+
+  return function random() {
+    value += 0x6d2b79f5;
+    let result = value;
+    result = Math.imul(result ^ (result >>> 15), result | 1);
+    result ^= result + Math.imul(result ^ (result >>> 7), result | 61);
+    return ((result ^ (result >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function floorDivide(value, divisor) {
+  return Math.floor(value / divisor);
+}
+
+function setChunkSize(nextSize) {
+  CHUNK_SIZE = nextSize;
+  CHUNK_ORIGIN_OFFSET = CHUNK_SIZE / 2;
+  clearStaticChunkLayerCache();
+}
+
+function worldToChunk(value) {
+  return floorDivide(value + CHUNK_ORIGIN_OFFSET, CHUNK_SIZE);
+}
+
+function chunkToWorldOrigin(chunk) {
+  return chunk * CHUNK_SIZE - CHUNK_ORIGIN_OFFSET;
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function getBiomeLevel(value, min, max) {
+  return clamp(Math.round(Number(value) || 0), min, max);
+}
+
+function normalizeBiomeWeights(levels) {
+  const rawWeights = Object.fromEntries(
+    BIOME_TYPES.map((type) => [
+      type,
+      BIOME_PROBABILITY_WEIGHTS[
+        getBiomeLevel(levels[type], 0, BIOME_PROBABILITY_WEIGHTS.length - 1)
+      ],
+    ]),
+  );
+  const total = BIOME_TYPES.reduce(
+    (sum, type) => sum + rawWeights[type],
+    0,
+  );
+
+  if (total <= 0) {
+    return null;
+  }
+
+  return Object.fromEntries(
+    BIOME_TYPES.map((type) => [type, (rawWeights[type] / total) * 100]),
+  );
+}
+
+function getBiomeSizeRatio(type) {
+  const level = getBiomeLevel(
+    state.biomeSizeLevels[type],
+    1,
+    BIOME_SIZE_RATIOS.length - 1,
+  );
+  const ratios = type === "columns" ? COLUMN_SIZE_RATIOS : BIOME_SIZE_RATIOS;
+  return ratios[level];
+}
+
+function rangeRandom(random, min, max) {
+  return Math.floor(random() * (max - min + 1)) + min;
+}
+
+function cacheKey(chunkX, chunkY) {
+  return `${chunkX},${chunkY}`;
+}
+
+function positiveModulo(value, modulus) {
+  return ((value % modulus) + modulus) % modulus;
+}
+
+function edgeKey(x, y) {
+  return `${x},${y}`;
+}
+
+function regionCacheKey(regionX, regionY) {
+  return `region:${regionX},${regionY}`;
+}
+
+function createBiomeAnchor(regionX, regionY) {
+  const random = mulberry32(
+    hashText(`${state.seedHash}|biome-anchor|${regionX}|${regionY}`),
+  );
+
+  return {
+    regionX,
+    regionY,
+    x:
+      regionX * BIOME_SITE_SPAN +
+      rangeRandom(random, -BIOME_SITE_JITTER, BIOME_SITE_JITTER),
+    y:
+      regionY * BIOME_SITE_SPAN +
+      rangeRandom(random, -BIOME_SITE_JITTER, BIOME_SITE_JITTER),
+  };
+}
+
+function getRegionCoordinates(chunkX, chunkY) {
+  const gridX = floorDivide(chunkX, BIOME_SITE_SPAN);
+  const gridY = floorDivide(chunkY, BIOME_SITE_SPAN);
+  let nearest = null;
+
+  for (let offsetY = -2; offsetY <= 2; offsetY += 1) {
+    for (let offsetX = -2; offsetX <= 2; offsetX += 1) {
+      const anchor = createBiomeAnchor(gridX + offsetX, gridY + offsetY);
+      const distanceX = chunkX + 0.5 - anchor.x;
+      const distanceY = chunkY + 0.5 - anchor.y;
+      const distance = distanceX * distanceX + distanceY * distanceY;
+
+      if (
+        nearest === null ||
+        distance < nearest.distance ||
+        (distance === nearest.distance &&
+          `${anchor.regionX},${anchor.regionY}` <
+            `${nearest.regionX},${nearest.regionY}`)
+      ) {
+        nearest = { ...anchor, distance };
+      }
+    }
+  }
+
+  return { x: nearest.regionX, y: nearest.regionY };
+}
+
+function createRegionProfile(regionX, regionY) {
+  const random = mulberry32(
+    hashText(`${state.seedHash}|region|${regionX}|${regionY}`),
+  );
+  const weights = state.biomeWeights;
+  const type = chooseBiomeType(random, weights);
+  const fallbackType = chooseBiomeType(random, weights, type);
+
+  return {
+    regionX,
+    regionY,
+    anchor: createBiomeAnchor(regionX, regionY),
+    baseType: type,
+    type,
+    fallbackType,
+    carpetTone: rangeRandom(random, 0, 4),
+    columnPhaseX: 1,
+    columnPhaseY: 1,
+  };
+}
+
+function chooseBiomeType(random, weights, excludedType = null) {
+  const availableTypes = BIOME_TYPES.filter(
+    (type) => type !== excludedType && weights[type] > 0,
+  );
+  const total = availableTypes.reduce((sum, type) => sum + weights[type], 0);
+
+  if (total <= 0) {
+    return excludedType === "atrium" ? "office" : "atrium";
+  }
+
+  let roll = random() * total;
+  for (const type of availableTypes) {
+    roll -= weights[type];
+    if (roll < 0) {
+      return type;
+    }
+  }
+
+  return availableTypes[availableTypes.length - 1];
+}
+
+function getRegionProfile(regionX, regionY) {
+  const key = regionCacheKey(regionX, regionY);
+  const cached = state.regionCache.get(key);
+
+  if (cached) {
+    state.regionCache.delete(key);
+    state.regionCache.set(key, cached);
+    return cached;
+  }
+
+  const profile = createRegionProfile(regionX, regionY);
+  state.regionCache.set(key, profile);
+
+  if (state.regionCache.size > MAX_CACHED_REGIONS) {
+    state.regionCache.delete(state.regionCache.keys().next().value);
+  }
+
+  return profile;
+}
+
+function isReducedBiomeChunk(profile, chunkX, chunkY, areaRatio) {
+  if (areaRatio >= 1) {
+    return true;
+  }
+
+  const distanceX = chunkX + 0.5 - profile.anchor.x;
+  const distanceY = chunkY + 0.5 - profile.anchor.y;
+  const distance = Math.hypot(distanceX, distanceY);
+  const boundaryNoise =
+    ((hashText(
+      `${state.seedHash}|biome-shape|${profile.regionX}|${profile.regionY}|${chunkX}|${chunkY}`,
+    ) % 1000) /
+      1000 -
+      0.5) *
+    0.85;
+  const radius =
+    (BIOME_SITE_SPAN / 2) * Math.sqrt(Math.max(0.05, areaRatio));
+
+  return distance <= Math.max(0.75, radius + boundaryNoise);
+}
+
+function getProfileForBiomeType(profile, type, chunkX, chunkY) {
+  if (type !== "columns") {
+    return type === profile.type ? profile : { ...profile, type };
+  }
+
+  const narrowCore = isReducedBiomeChunk(
+    profile,
+    chunkX,
+    chunkY,
+    COLUMN_NARROW_CORE_RATIO,
+  );
+
+  return {
+    ...profile,
+    type: "columns",
+    columnSpacing: narrowCore ? 1 : 2,
+    columnVariant: narrowCore ? "narrow" : "wide",
+  };
+}
+
+function getRegionProfileForChunk(chunkX, chunkY) {
+  const region = getRegionCoordinates(chunkX, chunkY);
+  const profile = getRegionProfile(region.x, region.y);
+  const type = isReducedBiomeChunk(
+    profile,
+    chunkX,
+    chunkY,
+    getBiomeSizeRatio(profile.baseType),
+  )
+    ? profile.baseType
+    : profile.fallbackType;
+
+  return getProfileForBiomeType(profile, type, chunkX, chunkY);
+}
+
+function formatSignedCoordinate(value) {
+  return `${value >= 0 ? "+" : ""}${value}`;
+}
+
+function t(key) {
+  return I18N[state.language][key] ?? I18N.en[key] ?? key;
+}
+
+function zoneLabel(type) {
+  return ZONE_LABELS[type][state.language] ?? ZONE_LABELS[type].en;
+}
+
+function formatZone(profile) {
+  const label =
+    profile.type === "columns"
+      ? state.language === "zh"
+        ? profile.columnVariant === "narrow"
+          ? "窄柱厅"
+          : "宽柱厅"
+        : profile.columnVariant === "narrow"
+          ? "NARROW COLUMN HALL"
+          : "WIDE COLUMN HALL"
+      : zoneLabel(profile.type);
+  return `${label} / ${formatSignedCoordinate(profile.regionX)},${formatSignedCoordinate(profile.regionY)}`;
+}
+
+function applyLanguage(nextLanguage) {
+  state.language = nextLanguage === "zh" ? "zh" : "en";
+  document.documentElement.lang = state.language === "zh" ? "zh-CN" : "en";
+  languageSelect.value = state.language;
+
+  for (const element of document.querySelectorAll("[data-i18n]")) {
+    element.textContent = t(element.dataset.i18n);
+  }
+
+  languageSelect.setAttribute("aria-label", t("language"));
+  perspectiveToggle.setAttribute("aria-label", t("perspective"));
+  renderRateSelect.setAttribute("aria-label", t("renderRate"));
+  customFrameRateInput.setAttribute("aria-label", t("customFrameRate"));
+  audioToggle.setAttribute("aria-label", t("sound"));
+  audioVolumeInput.setAttribute("aria-label", t("soundVolume"));
+  updateBiomeSliderReadouts();
+  updateRenderRateControls();
+  updateAudioControls();
+
+  if (state.width && state.height) {
+    render();
+  }
+}
+
+function updateAudioControls() {
+  audioToggle.checked = state.audioEnabled;
+  audioToggleReadout.textContent = t(state.audioEnabled ? "soundOn" : "soundOff");
+  audioVolumeInput.value = String(Math.round(state.audioVolume * 100));
+  audioVolumeReadout.textContent = `${Math.round(state.audioVolume * 100)}%`;
+}
+
+function applyAudioSettings() {
+  state.audioEnabled = audioToggle.checked;
+  state.audioVolume = clamp(Number(audioVolumeInput.value) || 0, 0, 100) / 100;
+  updateAudioControls();
+  render();
+}
+
+function biomeProbabilityLabel(level) {
+  return t(
+    [
+      "probabilityNone",
+      "probabilityLow",
+      "probabilityMedium",
+      "probabilityHigh",
+      "probabilityVeryHigh",
+    ][getBiomeLevel(level, 0, 4)],
+  );
+}
+
+function biomeSizeLabel(level) {
+  return t(
+    ["sizeTiny", "sizeSmall", "sizeMedium", "sizeLarge", "sizeHuge"][
+      getBiomeLevel(level, 1, 5) - 1
+    ],
+  );
+}
+
+function updateBiomeSliderReadouts() {
+  for (const type of BIOME_TYPES) {
+    biomeProbabilityReadouts[type].textContent = biomeProbabilityLabel(
+      biomeProbabilityInputs[type].value,
+    );
+    biomeSizeReadouts[type].textContent = biomeSizeLabel(
+      biomeSizeInputs[type].value,
+    );
+  }
+}
+
+function requestedRenderFrameRate() {
+  if (renderRateSelect.value === "custom") {
+    return clamp(Math.round(Number(customFrameRateInput.value) || 60), 1, 240);
+  }
+
+  const preset = Number(renderRateSelect.value);
+  return [30, 60, 120].includes(preset) ? preset : 0;
+}
+
+function renderRateLabel() {
+  return state.renderFrameRate === 0
+    ? t("webSync")
+    : `${state.renderFrameRate} FPS`;
+}
+
+function updateRenderRateControls() {
+  const usesCustomRate = renderRateSelect.value === "custom";
+  customFrameRateField.hidden = !usesCustomRate;
+  customFrameRateInput.disabled = !usesCustomRate;
+}
+
+function applyRenderRate() {
+  const nextRate = requestedRenderFrameRate();
+  state.renderFrameRate = nextRate;
+  state.lastRenderTimestamp = 0;
+
+  if (renderRateSelect.value === "custom") {
+    customFrameRateInput.value = String(nextRate);
+  }
+
+  updateRenderRateControls();
+  render();
+}
+
+function setSidebarView(view) {
+  for (const tab of sidebarTabs) {
+    const isActive = tab.dataset.sidebarTab === view;
+    tab.classList[isActive ? "add" : "remove"]("is-active");
+    tab.setAttribute("aria-selected", String(isActive));
+  }
+
+  for (const panel of sidebarPanels) {
+    const isActive = panel.dataset.sidebarPanel === view;
+    panel.classList[isActive ? "add" : "remove"]("is-active");
+    panel.hidden = !isActive;
+  }
+}
+
+function addLineWithGaps(set, fixed, start, end, gaps, orientation) {
+  for (let position = start; position < end; position += 1) {
+    const insideGap = gaps.some(
+      ([gapStart, gapEnd]) => position >= gapStart && position < gapEnd,
+    );
+
+    if (!insideGap) {
+      set.add(
+        orientation === "vertical"
+          ? edgeKey(fixed, position)
+          : edgeKey(position, fixed),
+      );
+    }
+  }
+}
+
+function makeDoorGap(random, start, end) {
+  const available = end - start - 2;
+  if (available <= 0) {
+    return [start, start];
+  }
+
+  const width = Math.min(
+    rangeRandom(random, MIN_DOOR_WIDTH, MAX_DOOR_WIDTH),
+    available,
+  );
+  const gapStart = rangeRandom(random, start + 1, end - width - 1);
+  return [gapStart, gapStart + width];
+}
+
+function mazeCellKey(x, y) {
+  return `${x},${y}`;
+}
+
+function mazePassageKey(firstX, firstY, secondX, secondY) {
+  const first = mazeCellKey(firstX, firstY);
+  const second = mazeCellKey(secondX, secondY);
+  return first < second ? `${first}|${second}` : `${second}|${first}`;
+}
+
+function mazeBoundaryKey(orientation, x, y) {
+  return `${orientation}|${x}|${y}`;
+}
+
+function mazeCacheKey(profile) {
+  return `maze:${profile.regionX},${profile.regionY}`;
+}
+
+function createCellBiomePlan(profile, rules) {
+  const random = mulberry32(
+    hashText(
+      `${state.seedHash}|${rules.seedKey}|${profile.regionX}|${profile.regionY}`,
+    ),
+  );
+  const domain = new Set();
+  const cells = [];
+  const cellsPerChunk = CHUNK_SIZE / rules.cellSize;
+  const minChunkX = (profile.regionX - 1) * BIOME_SITE_SPAN;
+  const maxChunkX = (profile.regionX + 2) * BIOME_SITE_SPAN - 1;
+  const minChunkY = (profile.regionY - 1) * BIOME_SITE_SPAN;
+  const maxChunkY = (profile.regionY + 2) * BIOME_SITE_SPAN - 1;
+
+  for (let chunkY = minChunkY; chunkY <= maxChunkY; chunkY += 1) {
+    for (let chunkX = minChunkX; chunkX <= maxChunkX; chunkX += 1) {
+      const chunkProfile = getRegionProfileForChunk(chunkX, chunkY);
+      if (
+        chunkProfile.type !== rules.biomeType ||
+        chunkProfile.regionX !== profile.regionX ||
+        chunkProfile.regionY !== profile.regionY
+      ) {
+        continue;
+      }
+
+      for (let localY = 0; localY < cellsPerChunk; localY += 1) {
+        for (let localX = 0; localX < cellsPerChunk; localX += 1) {
+          const x = chunkX * cellsPerChunk + localX;
+          const y = chunkY * cellsPerChunk + localY;
+          const key = mazeCellKey(x, y);
+          domain.add(key);
+          cells.push({ x, y, key });
+        }
+      }
+    }
+  }
+
+  const passages = new Map();
+  const remaining = new Set(domain);
+
+  function carvePassage(firstX, firstY, secondX, secondY) {
+    const key = mazePassageKey(firstX, firstY, secondX, secondY);
+
+    if (!passages.has(key)) {
+      passages.set(key, {
+        width:
+          rules.fixedPassageWidth ??
+          (random() < rules.widePassageRatio ? rules.cellSize : 1),
+        opening: random() < 0.5 ? 0 : 1,
+      });
+    }
+  }
+
+  while (remaining.size > 0) {
+    const startKey = remaining.values().next().value;
+    const [startX, startY] = startKey.split(",").map(Number);
+    const stack = [{ x: startX, y: startY }];
+    remaining.delete(startKey);
+
+    while (stack.length > 0) {
+      const current = stack[stack.length - 1];
+      const candidates = [
+        { x: current.x + 1, y: current.y },
+        { x: current.x - 1, y: current.y },
+        { x: current.x, y: current.y + 1 },
+        { x: current.x, y: current.y - 1 },
+      ].filter((candidate) => remaining.has(mazeCellKey(candidate.x, candidate.y)));
+
+      if (candidates.length === 0) {
+        stack.pop();
+        continue;
+      }
+
+      const next = candidates[Math.floor(random() * candidates.length)];
+      carvePassage(current.x, current.y, next.x, next.y);
+      remaining.delete(mazeCellKey(next.x, next.y));
+      stack.push(next);
+    }
+  }
+
+  for (const cell of cells) {
+    if (
+      domain.has(mazeCellKey(cell.x + 1, cell.y)) &&
+      random() < rules.loopChance
+    ) {
+      carvePassage(cell.x, cell.y, cell.x + 1, cell.y);
+    }
+    if (
+      domain.has(mazeCellKey(cell.x, cell.y + 1)) &&
+      random() < rules.loopChance
+    ) {
+      carvePassage(cell.x, cell.y, cell.x, cell.y + 1);
+    }
+  }
+
+  if (rules.plazaChance > 0) {
+    for (const cell of cells) {
+      if (random() >= rules.plazaChance) {
+        continue;
+      }
+
+      const neighbors = [
+        { x: cell.x + 1, y: cell.y },
+        { x: cell.x - 1, y: cell.y },
+        { x: cell.x, y: cell.y + 1 },
+        { x: cell.x, y: cell.y - 1 },
+      ];
+
+      for (const neighbor of neighbors) {
+        if (domain.has(mazeCellKey(neighbor.x, neighbor.y))) {
+          carvePassage(cell.x, cell.y, neighbor.x, neighbor.y);
+        }
+      }
+    }
+  }
+
+  const verticalWalls = new Set();
+  const horizontalWalls = new Set();
+  const boundarySegments = new Map();
+
+  function addVerticalSegment(
+    cellEdgeX,
+    cellY,
+    startOffset = 0,
+    endOffset = rules.cellSize,
+  ) {
+    const x = cellEdgeX * rules.cellSize - CHUNK_ORIGIN_OFFSET;
+    const startY = cellY * rules.cellSize - CHUNK_ORIGIN_OFFSET;
+    for (let offset = startOffset; offset < endOffset; offset += 1) {
+      verticalWalls.add(edgeKey(x, startY + offset));
+    }
+  }
+
+  function addHorizontalSegment(
+    cellX,
+    cellEdgeY,
+    startOffset = 0,
+    endOffset = rules.cellSize,
+  ) {
+    const startX = cellX * rules.cellSize - CHUNK_ORIGIN_OFFSET;
+    const y = cellEdgeY * rules.cellSize - CHUNK_ORIGIN_OFFSET;
+    for (let offset = startOffset; offset < endOffset; offset += 1) {
+      horizontalWalls.add(edgeKey(startX + offset, y));
+    }
+  }
+
+  function addNarrowPassageWall(orientation, x, y, passage) {
+    if (passage.width !== 1) {
+      return;
+    }
+
+    const blockedOffset = passage.opening === 0 ? 1 : 0;
+    if (orientation === "vertical") {
+      addVerticalSegment(x, y, blockedOffset, blockedOffset + 1);
+    } else {
+      addHorizontalSegment(x, y, blockedOffset, blockedOffset + 1);
+    }
+  }
+
+  function addBoundary(orientation, x, y) {
+    boundarySegments.set(mazeBoundaryKey(orientation, x, y), {
+      orientation,
+      x,
+      y,
+    });
+  }
+
+  for (const cell of cells) {
+    const east = mazeCellKey(cell.x + 1, cell.y);
+    const south = mazeCellKey(cell.x, cell.y + 1);
+    const west = mazeCellKey(cell.x - 1, cell.y);
+    const north = mazeCellKey(cell.x, cell.y - 1);
+
+    if (domain.has(east)) {
+      const passage = passages.get(
+        mazePassageKey(cell.x, cell.y, cell.x + 1, cell.y),
+      );
+      if (!passage) {
+        addVerticalSegment(cell.x + 1, cell.y);
+      } else {
+        addNarrowPassageWall("vertical", cell.x + 1, cell.y, passage);
+      }
+    } else {
+      addBoundary("vertical", cell.x + 1, cell.y);
+    }
+
+    if (domain.has(south)) {
+      const passage = passages.get(
+        mazePassageKey(cell.x, cell.y, cell.x, cell.y + 1),
+      );
+      if (!passage) {
+        addHorizontalSegment(cell.x, cell.y + 1);
+      } else {
+        addNarrowPassageWall("horizontal", cell.x, cell.y + 1, passage);
+      }
+    } else {
+      addBoundary("horizontal", cell.x, cell.y + 1);
+    }
+
+    if (!domain.has(west)) {
+      addBoundary("vertical", cell.x, cell.y);
+    }
+
+    if (!domain.has(north)) {
+      addBoundary("horizontal", cell.x, cell.y);
+    }
+  }
+
+  const exits = new Map();
+  const candidates = [...boundarySegments.values()];
+  const exitCount = Math.min(
+    candidates.length,
+    Math.max(
+        rules.minimumExits,
+        Math.round(
+          candidates.length /
+            rangeRandom(random, rules.exitDivisorMin, rules.exitDivisorMax),
+        ),
+    ),
+  );
+
+  for (let index = candidates.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(random() * (index + 1));
+    [candidates[index], candidates[swapIndex]] = [
+      candidates[swapIndex],
+      candidates[index],
+    ];
+  }
+
+  for (let index = 0; index < exitCount; index += 1) {
+    const segment = candidates[index];
+    exits.set(mazeBoundaryKey(segment.orientation, segment.x, segment.y), {
+      width:
+        rules.fixedExitWidth ??
+        (random() < rules.wideExitRatio ? rules.cellSize : 1),
+      opening: random() < 0.5 ? 0 : 1,
+    });
+  }
+
+  for (const segment of boundarySegments.values()) {
+    const exit = exits.get(
+      mazeBoundaryKey(segment.orientation, segment.x, segment.y),
+    );
+    if (exit) {
+      addNarrowPassageWall(segment.orientation, segment.x, segment.y, exit);
+      continue;
+    }
+
+    if (segment.orientation === "vertical") {
+      addVerticalSegment(segment.x, segment.y);
+    } else {
+      addHorizontalSegment(segment.x, segment.y);
+    }
+  }
+
+  return {
+    verticalWalls,
+    horizontalWalls,
+    exitCount,
+    cellSize: rules.cellSize,
+    passageWidths: [...passages.values()].map((passage) => passage.width),
+    exitWidths: [...exits.values()].map((exit) => exit.width),
+  };
+}
+
+function createMazeBiomePlan(profile) {
+  return createCellBiomePlan(profile, {
+    biomeType: "maze",
+    seedKey: "maze-biome",
+    cellSize: MAZE_CELL_SIZE,
+    fixedPassageWidth: MAZE_PASSAGE_WIDTH,
+    loopChance: 0.055,
+    plazaChance: 0,
+    minimumExits: 16,
+    exitDivisorMin: 5,
+    exitDivisorMax: 7,
+    fixedExitWidth: MAZE_PASSAGE_WIDTH,
+  });
+}
+
+function createDenseBiomePlan(profile) {
+  return createCellBiomePlan(profile, {
+    biomeType: "dense",
+    seedKey: "dense-biome",
+    cellSize: DENSE_CELL_SIZE,
+    fixedPassageWidth: DENSE_PASSAGE_WIDTH,
+    loopChance: 0.18,
+    plazaChance: 0.045,
+    minimumExits: 24,
+    exitDivisorMin: 3,
+    exitDivisorMax: 4,
+    fixedExitWidth: DENSE_PASSAGE_WIDTH,
+  });
+}
+
+function getMazeBiomePlan(profile) {
+  const key = mazeCacheKey(profile);
+  const cached = state.mazeCache.get(key);
+
+  if (cached) {
+    state.mazeCache.delete(key);
+    state.mazeCache.set(key, cached);
+    return cached;
+  }
+
+  const plan = createMazeBiomePlan(profile);
+  state.mazeCache.set(key, plan);
+
+  if (state.mazeCache.size > MAX_CACHED_MAZES) {
+    state.mazeCache.delete(state.mazeCache.keys().next().value);
+  }
+
+  return plan;
+}
+
+function denseCacheKey(profile) {
+  return `dense:${profile.regionX},${profile.regionY}`;
+}
+
+function getDenseBiomePlan(profile) {
+  const key = denseCacheKey(profile);
+  const cached = state.denseCache.get(key);
+
+  if (cached) {
+    state.denseCache.delete(key);
+    state.denseCache.set(key, cached);
+    return cached;
+  }
+
+  const plan = createDenseBiomePlan(profile);
+  state.denseCache.set(key, plan);
+
+  if (state.denseCache.size > MAX_CACHED_DENSE_PLANS) {
+    state.denseCache.delete(state.denseCache.keys().next().value);
+  }
+
+  return plan;
+}
+
+function createChunkPlan(chunkX, chunkY) {
+  const random = mulberry32(
+    hashText(`${state.seedHash}|chunk|${chunkX}|${chunkY}`),
+  );
+  const regionProfile = getRegionProfileForChunk(chunkX, chunkY);
+  const baseX = chunkToWorldOrigin(chunkX);
+  const baseY = chunkToWorldOrigin(chunkY);
+  const verticalWalls = new Set();
+  const horizontalWalls = new Set();
+  const freePillars = new Set();
+  const lights = [];
+  const carpetTone = (regionProfile.carpetTone + rangeRandom(random, 0, 4)) % 5;
+
+  const localLeft = CHUNK_INSET;
+  const localTop = CHUNK_INSET;
+  const localRight = CHUNK_SIZE - CHUNK_INSET;
+  const localBottom = CHUNK_SIZE - CHUNK_INSET;
+
+  function addVertical(localX, localStart, localEnd, gaps = []) {
+    addLineWithGaps(
+      verticalWalls,
+      baseX + localX,
+      baseY + localStart,
+      baseY + localEnd,
+      gaps.map(([start, end]) => [baseY + start, baseY + end]),
+      "vertical",
+    );
+  }
+
+  function addHorizontal(localY, localStart, localEnd, gaps = []) {
+    addLineWithGaps(
+      horizontalWalls,
+      baseY + localY,
+      baseX + localStart,
+      baseX + localEnd,
+      gaps.map(([start, end]) => [baseX + start, baseX + end]),
+      "horizontal",
+    );
+  }
+
+  function addFrame(left, top, right, bottom) {
+    addHorizontal(top, left, right, [makeDoorGap(random, left, right)]);
+    addHorizontal(bottom, left, right, [makeDoorGap(random, left, right)]);
+    addVertical(left, top, bottom, [makeDoorGap(random, top, bottom)]);
+    addVertical(right, top, bottom, [makeDoorGap(random, top, bottom)]);
+  }
+
+  function generateOfficeLayout() {
+    const module = rangeRandom(random, 0, 3);
+    const min = localLeft;
+    const max = localRight;
+    const innerMin = min + 1;
+    const innerMax = max - 1;
+    const splitX = rangeRandom(random, innerMin, innerMax);
+    const splitY = rangeRandom(random, innerMin, innerMax);
+
+    function addExtraDivider() {
+      if (random() >= OFFICE_EXTRA_DIVIDER_CHANCE) {
+        return;
+      }
+
+      if (random() < 0.5) {
+        const dividerX = rangeRandom(random, innerMin, innerMax);
+        addVertical(
+          dividerX,
+          min,
+          max,
+          [makeDoorGap(random, min, max)],
+        );
+        return;
+      }
+
+      const dividerY = rangeRandom(random, innerMin, innerMax);
+      addHorizontal(
+        dividerY,
+        min,
+        max,
+        [makeDoorGap(random, min, max)],
+      );
+    }
+
+    if (module === 0) {
+      addVertical(
+        splitX,
+        min,
+        max,
+        [makeDoorGap(random, min, max)],
+      );
+      addHorizontal(
+        splitY,
+        min,
+        splitX,
+        [makeDoorGap(random, min, splitX)],
+      );
+      addExtraDivider();
+      return;
+    }
+
+    if (module === 1) {
+      addHorizontal(
+        splitY,
+        min,
+        max,
+        [makeDoorGap(random, min, max)],
+      );
+      addVertical(
+        splitX,
+        splitY,
+        max,
+        [makeDoorGap(random, splitY, max)],
+      );
+      addExtraDivider();
+      return;
+    }
+
+    if (module === 2) {
+      const branchEnd = rangeRandom(random, innerMin, max);
+      const branchStart = rangeRandom(random, min, innerMax);
+      addHorizontal(
+        splitY,
+        min,
+        branchEnd,
+        [makeDoorGap(random, min, branchEnd)],
+      );
+      addVertical(
+        splitX,
+        branchStart,
+        max,
+        [makeDoorGap(random, branchStart, max)],
+      );
+      addExtraDivider();
+      return;
+    }
+
+    addFrame(min, min, max, max);
+    if (random() < 0.55) {
+      addVertical(
+        splitX,
+        min,
+        splitY,
+        [makeDoorGap(random, min, splitY)],
+      );
+    }
+    addExtraDivider();
+  }
+
+  function generateColumnLayout() {
+    for (let localX = 0; localX < CHUNK_SIZE; localX += 1) {
+      const worldX = baseX + localX;
+      if (
+        positiveModulo(
+          worldX - regionProfile.columnPhaseX,
+          regionProfile.columnSpacing,
+        ) !== 0
+      ) {
+        continue;
+      }
+
+      for (let localY = 0; localY < CHUNK_SIZE; localY += 1) {
+        const worldY = baseY + localY;
+        if (
+          positiveModulo(
+            worldY - regionProfile.columnPhaseY,
+            regionProfile.columnSpacing,
+          ) !== 0
+        ) {
+          continue;
+        }
+
+        freePillars.add(edgeKey(worldX, worldY));
+      }
+    }
+  }
+
+  function generateAtriumLayout() {
+    const vertical = random() < 0.5;
+    const nearEdge =
+      random() < 0.5 ? localLeft : localRight - 1;
+    const middle = rangeRandom(random, localLeft + 1, localRight - 1);
+
+    if (vertical) {
+      addVertical(
+        nearEdge,
+        localTop,
+        localBottom,
+        [makeDoorGap(random, localTop, localBottom)],
+      );
+      addHorizontal(
+        middle,
+        nearEdge,
+        localRight,
+        [makeDoorGap(random, nearEdge, localRight)],
+      );
+    } else {
+      addHorizontal(
+        nearEdge,
+        localLeft,
+        localRight,
+        [makeDoorGap(random, localLeft, localRight)],
+      );
+      addVertical(
+        middle,
+        nearEdge,
+        localBottom,
+        [makeDoorGap(random, nearEdge, localBottom)],
+      );
+    }
+
+  }
+
+  if (regionProfile.type === "columns") {
+    generateColumnLayout();
+  } else if (regionProfile.type === "atrium") {
+    generateAtriumLayout();
+  } else if (regionProfile.type === "office") {
+    generateOfficeLayout();
+  }
+
+  const lightStep = Math.max(
+    3,
+    Math.floor(CHUNK_SIZE / (regionProfile.type === "columns" ? 2 : 3)),
+  );
+  const lightStart = Math.max(1, Math.floor(lightStep / 2));
+  for (let localY = lightStart; localY < CHUNK_SIZE - 1; localY += lightStep) {
+    for (let localX = lightStart; localX < CHUNK_SIZE - 1; localX += lightStep) {
+      if (random() > (regionProfile.type === "maze" ? 0.26 : 0.16)) {
+        lights.push({
+          x: baseX + localX + rangeRandom(random, -1, 1),
+          y: baseY + localY + rangeRandom(random, -1, 1),
+          intensity: 0.48 + random() * 0.32,
+        });
+      }
+    }
+  }
+
+  return {
+    chunkX,
+    chunkY,
+    carpetTone,
+    zoneType: regionProfile.type,
+    regionProfile,
+    verticalWalls,
+    horizontalWalls,
+    freePillars,
+    lights,
+  };
+}
+
+function getChunkPlan(chunkX, chunkY) {
+  const key = cacheKey(chunkX, chunkY);
+  const cached = state.chunkCache.get(key);
+
+  if (cached) {
+    state.chunkCache.delete(key);
+    state.chunkCache.set(key, cached);
+    return cached;
+  }
+
+  const plan = createChunkPlan(chunkX, chunkY);
+  state.chunkCache.set(key, plan);
+
+  if (state.chunkCache.size > MAX_CACHED_CHUNKS) {
+    const oldestKey = state.chunkCache.keys().next().value;
+    state.chunkCache.delete(oldestKey);
+  }
+
+  return plan;
+}
+
+function hasGlobalBiomeWall(
+  profiles,
+  wallType,
+  key,
+  biomeType,
+  getPlan,
+) {
+  const visited = new Set();
+
+  for (const profile of profiles) {
+    if (profile.type !== biomeType) {
+      continue;
+    }
+
+    const profileKey = `${biomeType}:${profile.regionX},${profile.regionY}`;
+    if (visited.has(profileKey)) {
+      continue;
+    }
+
+    visited.add(profileKey);
+    if (getPlan(profile)[wallType].has(key)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function hasMazeWall(profiles, wallType, key) {
+  return hasGlobalBiomeWall(
+    profiles,
+    wallType,
+    key,
+    "maze",
+    getMazeBiomePlan,
+  );
+}
+
+function hasDenseWall(profiles, wallType, key) {
+  return hasGlobalBiomeWall(
+    profiles,
+    wallType,
+    key,
+    "dense",
+    getDenseBiomePlan,
+  );
+}
+
+function hasVerticalWall(x, y) {
+  const chunkY = worldToChunk(y);
+  const rightChunkX = worldToChunk(x);
+  const leftChunkX = worldToChunk(x - 1);
+  const key = edgeKey(x, y);
+  const rightPlan = getChunkPlan(rightChunkX, chunkY);
+  const leftPlan = getChunkPlan(leftChunkX, chunkY);
+
+  if (
+    hasMazeWall([rightPlan.regionProfile, leftPlan.regionProfile], "verticalWalls", key) ||
+    hasDenseWall([rightPlan.regionProfile, leftPlan.regionProfile], "verticalWalls", key)
+  ) {
+    return true;
+  }
+
+  return rightPlan.verticalWalls.has(key) || leftPlan.verticalWalls.has(key);
+}
+
+function hasHorizontalWall(x, y) {
+  const chunkX = worldToChunk(x);
+  const bottomChunkY = worldToChunk(y);
+  const topChunkY = worldToChunk(y - 1);
+  const key = edgeKey(x, y);
+  const bottomPlan = getChunkPlan(chunkX, bottomChunkY);
+  const topPlan = getChunkPlan(chunkX, topChunkY);
+
+  if (
+    hasMazeWall([bottomPlan.regionProfile, topPlan.regionProfile], "horizontalWalls", key) ||
+    hasDenseWall([bottomPlan.regionProfile, topPlan.regionProfile], "horizontalWalls", key)
+  ) {
+    return true;
+  }
+
+  return bottomPlan.horizontalWalls.has(key) || topPlan.horizontalWalls.has(key);
+}
+
+function getFloorColor(x, y) {
+  const plan = getChunkPlan(
+    worldToChunk(x),
+    worldToChunk(y),
+  );
+  const grain = hashText(`${state.seedHash}|carpet|${x}|${y}`) % 5;
+  const palette = FLOOR_PALETTES[plan.zoneType];
+  return palette[(plan.carpetTone + grain) % palette.length];
+}
+
+function toScreenX(worldX) {
+  return (worldX - state.cameraX) * state.zoom + state.width / 2;
+}
+
+function toScreenY(worldY) {
+  return (worldY - state.cameraY) * state.zoom + state.height / 2;
+}
+
+function toWorldX(screenX) {
+  return state.cameraX + (screenX - state.width / 2) / state.zoom;
+}
+
+function toWorldY(screenY) {
+  return state.cameraY + (screenY - state.height / 2) / state.zoom;
+}
+
+function visibleBounds() {
+  const left = Math.floor(toWorldX(0)) - 1;
+  const right = Math.ceil(toWorldX(state.width)) + 1;
+  const top = Math.floor(toWorldY(0)) - 1;
+  const bottom = Math.ceil(toWorldY(state.height)) + 1;
+  return { left, right, top, bottom };
+}
+
+function visibilityTileKey(x, y) {
+  return edgeKey(x, y);
+}
+
+function resetExploration() {
+  state.visibleTiles.clear();
+  state.visibilityRays = [];
+  state.exploredTiles.clear();
+  state.visibilitySignature = "";
+}
+
+function rememberExploredTile(x, y) {
+  const key = visibilityTileKey(x, y);
+
+  if (state.exploredTiles.has(key)) {
+    state.exploredTiles.delete(key);
+  }
+
+  state.exploredTiles.set(key, true);
+
+  if (state.exploredTiles.size > MAX_EXPLORED_TILES) {
+    state.exploredTiles.delete(state.exploredTiles.keys().next().value);
+  }
+}
+
+function collectObstaclesWithinRadius(centerX, centerY, radius) {
+  const padding = radius + 2;
+  const minX = centerX - padding;
+  const maxX = centerX + padding;
+  const minY = centerY - padding;
+  const maxY = centerY + padding;
+  const verticalWalls = new Set();
+  const horizontalWalls = new Set();
+  const pillars = new Set();
+
+  for (let y = minY; y <= maxY; y += 1) {
+    for (let x = minX; x <= maxX + 1; x += 1) {
+      if (hasVerticalWall(x, y)) {
+        verticalWalls.add(edgeKey(x, y));
+      }
+    }
+  }
+
+  for (let y = minY; y <= maxY + 1; y += 1) {
+    for (let x = minX; x <= maxX; x += 1) {
+      if (hasHorizontalWall(x, y)) {
+        horizontalWalls.add(edgeKey(x, y));
+      }
+    }
+  }
+
+  for (let y = minY; y <= maxY + 1; y += 1) {
+    for (let x = minX; x <= maxX + 1; x += 1) {
+      if (isPillarVertex(x, y)) {
+        pillars.add(edgeKey(x, y));
+      }
+    }
+  }
+
+  return { verticalWalls, horizontalWalls, pillars };
+}
+
+function collectVisionObstacles(centerX, centerY) {
+  return collectObstaclesWithinRadius(centerX, centerY, VISION_RADIUS);
+}
+
+function pointTouchesVisionPillar(x, y, pillars) {
+  const minX = Math.floor(x - PILLAR_HALF_SIZE);
+  const maxX = Math.ceil(x + PILLAR_HALF_SIZE);
+  const minY = Math.floor(y - PILLAR_HALF_SIZE);
+  const maxY = Math.ceil(y + PILLAR_HALF_SIZE);
+
+  for (let pillarY = minY; pillarY <= maxY; pillarY += 1) {
+    for (let pillarX = minX; pillarX <= maxX; pillarX += 1) {
+      if (
+        pillars.has(edgeKey(pillarX, pillarY)) &&
+        x >= pillarX - PILLAR_HALF_SIZE &&
+        x <= pillarX + PILLAR_HALF_SIZE &&
+        y >= pillarY - PILLAR_HALF_SIZE &&
+        y <= pillarY + PILLAR_HALF_SIZE
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function hasVisionVerticalWall(verticalWalls, x, y) {
+  const floorY = Math.floor(y);
+
+  return (
+    verticalWalls.has(edgeKey(x, floorY)) ||
+    (Math.abs(y - floorY) < 0.0001 &&
+      verticalWalls.has(edgeKey(x, floorY - 1)))
+  );
+}
+
+function hasVisionHorizontalWall(horizontalWalls, x, y) {
+  const floorX = Math.floor(x);
+
+  return (
+    horizontalWalls.has(edgeKey(floorX, y)) ||
+    (Math.abs(x - floorX) < 0.0001 &&
+      horizontalWalls.has(edgeKey(floorX - 1, y)))
+  );
+}
+
+function currentMovementProfile() {
+  if (state.crouching) {
+    return { mode: "crouch", ...MOVEMENT_PROFILES.crouch };
+  }
+
+  if (state.sprinting) {
+    return { mode: "sprint", ...MOVEMENT_PROFILES.sprint };
+  }
+
+  return { mode: "walk", ...MOVEMENT_PROFILES.walk };
+}
+
+function movementModeLabel(mode) {
+  return t(mode);
+}
+
+function attenuateNoiseThroughWall(energy) {
+  return energy * SOUND_WALL_TRANSMISSION;
+}
+
+function reflectSoundDirection(directionX, directionY, hit) {
+  if (hit.axis === "vertical") {
+    return { x: -directionX, y: directionY };
+  }
+
+  if (hit.axis === "horizontal") {
+    return { x: directionX, y: -directionY };
+  }
+
+  const normalLength = Math.hypot(hit.normalX, hit.normalY) || 1;
+  const normalX = hit.normalX / normalLength;
+  const normalY = hit.normalY / normalLength;
+  const dot = directionX * normalX + directionY * normalY;
+
+  return {
+    x: directionX - 2 * dot * normalX,
+    y: directionY - 2 * dot * normalY,
+  };
+}
+
+function findSoundBarrierHit(previousX, previousY, currentX, currentY, obstacles) {
+  const candidates = [];
+  const previousTileX = Math.floor(previousX);
+  const previousTileY = Math.floor(previousY);
+  const currentTileX = Math.floor(currentX);
+  const currentTileY = Math.floor(currentY);
+
+  if (currentTileX !== previousTileX) {
+    const wallX =
+      currentTileX > previousTileX ? currentTileX : previousTileX;
+    const crossingY =
+      previousY +
+      ((wallX - previousX) / (currentX - previousX)) *
+        (currentY - previousY);
+
+    if (hasVisionVerticalWall(obstacles.verticalWalls, wallX, crossingY)) {
+      candidates.push({
+        x: wallX,
+        y: crossingY,
+        axis: "vertical",
+      });
+    }
+  }
+
+  if (currentTileY !== previousTileY) {
+    const wallY =
+      currentTileY > previousTileY ? currentTileY : previousTileY;
+    const crossingX =
+      previousX +
+      ((wallY - previousY) / (currentY - previousY)) *
+        (currentX - previousX);
+
+    if (hasVisionHorizontalWall(obstacles.horizontalWalls, crossingX, wallY)) {
+      candidates.push({
+        x: crossingX,
+        y: wallY,
+        axis: "horizontal",
+      });
+    }
+  }
+
+  if (
+    !pointTouchesVisionPillar(previousX, previousY, obstacles.pillars) &&
+    pointTouchesVisionPillar(currentX, currentY, obstacles.pillars)
+  ) {
+    const pillarX = Math.round(currentX);
+    const pillarY = Math.round(currentY);
+    candidates.push({
+      x: currentX,
+      y: currentY,
+      axis: "pillar",
+      normalX: currentX - pillarX,
+      normalY: currentY - pillarY,
+    });
+  }
+
+  if (!candidates.length) {
+    return null;
+  }
+
+  return candidates.reduce((nearest, candidate) =>
+    Math.hypot(candidate.x - previousX, candidate.y - previousY) <
+    Math.hypot(nearest.x - previousX, nearest.y - previousY)
+      ? candidate
+      : nearest,
+  );
+}
+
+function traceSoundRay(ray, obstacles) {
+  const segments = [];
+  const reflections = [];
+  const pathDistance = ray.pathDistance ?? 0;
+  let previousX = ray.originX;
+  let previousY = ray.originY;
+  let segmentStartX = ray.originX;
+  let segmentStartY = ray.originY;
+  let segmentStartDistance = pathDistance;
+  let energy = ray.energy;
+  let segmentStartEnergy = energy;
+  let travelled = 0;
+  let wallHits = 0;
+
+  while (travelled < ray.range && energy >= SOUND_MIN_ENERGY) {
+    const stepDistance = Math.min(SOUND_RAY_STEP, ray.range - travelled);
+    const currentX = previousX + ray.directionX * stepDistance;
+    const currentY = previousY + ray.directionY * stepDistance;
+    const hit = findSoundBarrierHit(
+      previousX,
+      previousY,
+      currentX,
+      currentY,
+      obstacles,
+    );
+    travelled += stepDistance;
+    energy *= Math.exp(-SOUND_DISTANCE_DECAY * stepDistance);
+
+    if (hit) {
+      if (segments.length < SOUND_MAX_SEGMENTS) {
+        segments.push({
+          startX: segmentStartX,
+          startY: segmentStartY,
+          endX: hit.x,
+          endY: hit.y,
+          energy,
+          bounce: ray.bounces,
+          angle: ray.angle,
+          startDistance: segmentStartDistance,
+          endDistance: pathDistance + travelled,
+          startEnergy: segmentStartEnergy,
+          endEnergy: energy,
+          blocked: true,
+        });
+      }
+
+      wallHits += 1;
+      const reflectedEnergy = energy * SOUND_REFLECTION_MULTIPLIER;
+      const reflectedDirection = reflectSoundDirection(
+        ray.directionX,
+        ray.directionY,
+        hit,
+      );
+      const remainingRange = ray.range - travelled;
+
+      if (
+        ray.bounces < SOUND_MAX_BOUNCES &&
+        reflectedEnergy >= SOUND_MIN_ENERGY &&
+        remainingRange > SOUND_RAY_STEP
+      ) {
+        reflections.push({
+          originX: hit.x + reflectedDirection.x * 0.01,
+          originY: hit.y + reflectedDirection.y * 0.01,
+          directionX: reflectedDirection.x,
+          directionY: reflectedDirection.y,
+          angle: Math.atan2(reflectedDirection.y, reflectedDirection.x),
+          energy: reflectedEnergy,
+          range: remainingRange,
+          bounces: ray.bounces + 1,
+          pathDistance: pathDistance + travelled,
+        });
+      }
+
+      energy = attenuateNoiseThroughWall(energy);
+      segmentStartX = hit.x;
+      segmentStartY = hit.y;
+      segmentStartDistance = pathDistance + travelled;
+      segmentStartEnergy = energy;
+    }
+
+    previousX = currentX;
+    previousY = currentY;
+  }
+
+  if (
+    segments.length < SOUND_MAX_SEGMENTS &&
+    Math.hypot(previousX - segmentStartX, previousY - segmentStartY) > 0.001
+  ) {
+    segments.push({
+      startX: segmentStartX,
+      startY: segmentStartY,
+      endX: previousX,
+      endY: previousY,
+      energy,
+      bounce: ray.bounces,
+      angle: ray.angle,
+      startDistance: segmentStartDistance,
+      endDistance: pathDistance + travelled,
+      startEnergy: segmentStartEnergy,
+      endEnergy: energy,
+      blocked: false,
+    });
+  }
+
+  return { segments, reflections, wallHits };
+}
+
+function buildNoisePropagation(originX, originY, profile) {
+  const obstacles = collectObstaclesWithinRadius(
+    Math.floor(originX),
+    Math.floor(originY),
+    profile.range,
+  );
+  const pendingRays = [];
+  const segments = [];
+  const frontierByAngle = new Map();
+  let wallHits = 0;
+  let reflectionCount = 0;
+
+  for (let index = 0; index < SOUND_RAY_COUNT; index += 1) {
+    const angle = (index / SOUND_RAY_COUNT) * Math.PI * 2;
+    pendingRays.push({
+      originX,
+      originY,
+      directionX: Math.cos(angle),
+      directionY: Math.sin(angle),
+      angle,
+      energy: profile.noise,
+      range: profile.range,
+      bounces: 0,
+      pathDistance: 0,
+    });
+  }
+
+  while (pendingRays.length && segments.length < SOUND_MAX_SEGMENTS) {
+    const ray = pendingRays.shift();
+    const traced = traceSoundRay(ray, obstacles);
+    wallHits += traced.wallHits;
+
+    for (const segment of traced.segments) {
+      if (segments.length >= SOUND_MAX_SEGMENTS) {
+        break;
+      }
+      segments.push(segment);
+    }
+
+    if (ray.bounces === 0 && traced.segments.length) {
+      const directSegments = traced.segments.filter(
+        (segment) => segment.bounce === 0,
+      );
+      const finalSegment = directSegments.at(-1);
+
+      if (finalSegment) {
+        frontierByAngle.set(Math.round(ray.angle * 1e8), {
+          angle: ray.angle,
+          distance: finalSegment.endDistance,
+          energy: finalSegment.endEnergy,
+          segments: directSegments,
+        });
+      }
+    }
+
+    for (const reflection of traced.reflections) {
+      if (reflectionCount >= SOUND_RAY_COUNT) {
+        break;
+      }
+      pendingRays.push(reflection);
+      reflectionCount += 1;
+    }
+  }
+
+  return {
+    segments,
+    frontier: [...frontierByAngle.values()].sort(
+      (first, second) => first.angle - second.angle,
+    ),
+    wallHits,
+    reflectionCount,
+  };
+}
+
+function pruneNoiseEvents(timestamp) {
+  state.noiseEvents = state.noiseEvents.filter(
+    (event) => timestamp - event.timestamp < SOUND_EVENT_LIFETIME,
+  );
+}
+
+function resetNoise() {
+  if (
+    state.noiseRetractionFrame &&
+    typeof window.cancelAnimationFrame === "function"
+  ) {
+    window.cancelAnimationFrame(state.noiseRetractionFrame);
+  }
+
+  state.movementNoiseDistance = 0;
+  state.noiseLastEvent = null;
+  state.noiseEvents = [];
+  state.noiseField = null;
+  state.noiseFieldSignature = "";
+  state.noiseDisplayField = null;
+  state.noiseDisplayOriginX = state.playerX;
+  state.noiseDisplayOriginY = state.playerY;
+  state.noiseRetractionStartedAt = null;
+  state.noiseRetractionFrame = 0;
+  noiseContext.clearRect(0, 0, state.width, state.height);
+}
+
+function getNoiseFieldSignature(profile) {
+  return `${state.seedHash}|${CHUNK_SIZE}|${profile.mode}|${Math.round(
+    state.playerX * 8,
+  )},${Math.round(state.playerY * 8)}`;
+}
+
+function updateNoiseField() {
+  const profile = currentMovementProfile();
+  const signature = getNoiseFieldSignature(profile);
+
+  if (signature === state.noiseFieldSignature && state.noiseField) {
+    return state.noiseField;
+  }
+
+  state.noiseField = {
+    mode: profile.mode,
+    intensity: profile.noise,
+    range: profile.range,
+    ...buildNoisePropagation(state.playerX, state.playerY, profile),
+  };
+  state.noiseFieldSignature = signature;
+  return state.noiseField;
+}
+
+function playerSpeed() {
+  return Math.hypot(state.playerVelocityX, state.playerVelocityY);
+}
+
+function captureNoiseHighlight() {
+  state.noiseDisplayField = updateNoiseField();
+  state.noiseDisplayOriginX = state.playerX;
+  state.noiseDisplayOriginY = state.playerY;
+  state.noiseRetractionStartedAt = null;
+  return state.noiseDisplayField;
+}
+
+function scheduleNoiseRetraction() {
+  if (
+    state.noiseRetractionStartedAt === null ||
+    state.noiseRetractionFrame
+  ) {
+    return;
+  }
+
+  state.noiseRetractionFrame = window.requestAnimationFrame((timestamp) => {
+    state.noiseRetractionFrame = 0;
+    render();
+
+    if (
+      timestamp - state.noiseRetractionStartedAt <
+      NOISE_RETRACTION_DURATION
+    ) {
+      scheduleNoiseRetraction();
+    }
+  });
+}
+
+function beginNoiseRetraction(timestamp = performance.now()) {
+  if (
+    !state.noiseDisplayField ||
+    state.noiseRetractionStartedAt !== null
+  ) {
+    return;
+  }
+
+  state.noiseRetractionStartedAt = timestamp;
+  scheduleNoiseRetraction();
+}
+
+function noiseHighlightVisual(timestamp) {
+  if (playerSpeed() > NOISE_HIGHLIGHT_MIN_SPEED) {
+    const field = captureNoiseHighlight();
+    return {
+      field,
+      originX: state.noiseDisplayOriginX,
+      originY: state.noiseDisplayOriginY,
+      rangeScale: 1,
+      opacity: 1,
+    };
+  }
+
+  if (
+    !state.noiseDisplayField ||
+    state.noiseRetractionStartedAt === null
+  ) {
+    return null;
+  }
+
+  const progress = clamp(
+    (timestamp - state.noiseRetractionStartedAt) / NOISE_RETRACTION_DURATION,
+    0,
+    1,
+  );
+  const remaining = Math.pow(1 - progress, 2);
+
+  if (progress >= 1) {
+    state.noiseDisplayField = null;
+    state.noiseRetractionStartedAt = null;
+    return null;
+  }
+
+  return {
+    field: state.noiseDisplayField,
+    originX: state.noiseDisplayOriginX,
+    originY: state.noiseDisplayOriginY,
+    rangeScale: remaining,
+    opacity: remaining,
+  };
+}
+
+function noiseHighlightAlpha(energy, intensity) {
+  const normalizedEnergy = clamp(energy / Math.max(intensity, 0.001), 0, 1);
+  const maximumAlpha = 0.065 + intensity * 0.22;
+  return normalizedEnergy * maximumAlpha;
+}
+
+function getNoiseRayEnergyAtDistance(ray, distance, initialEnergy) {
+  const segments = ray.segments ?? [];
+
+  if (!segments.length) {
+    if (distance > ray.distance + 0.001) {
+      return 0;
+    }
+
+    return (
+      (ray.energy ?? initialEnergy) *
+      Math.exp(-SOUND_DISTANCE_DECAY * distance)
+    );
+  }
+
+  for (const segment of segments) {
+    if (distance < segment.startDistance - 0.001) {
+      continue;
+    }
+
+    if (distance <= segment.endDistance + 0.001) {
+      const span = Math.max(0.001, segment.endDistance - segment.startDistance);
+      const progress = clamp(
+        (distance - segment.startDistance) / span,
+        0,
+        1,
+      );
+      const startEnergy = segment.startEnergy ?? initialEnergy;
+      const endEnergy = segment.endEnergy ?? segment.energy ?? startEnergy;
+      return startEnergy + (endEnergy - startEnergy) * progress;
+    }
+  }
+
+  return 0;
+}
+
+function getNoiseGradientDistances(firstRay, secondRay, range) {
+  const distances = new Set([0, range]);
+
+  for (const ray of [firstRay, secondRay]) {
+    if (!ray.segments?.length) {
+      distances.add(Math.min(range, ray.distance));
+      continue;
+    }
+
+    for (const segment of ray.segments) {
+      distances.add(Math.min(range, segment.startDistance));
+      distances.add(Math.min(range, segment.endDistance));
+
+      if (segment.blocked) {
+        distances.add(Math.min(range, segment.endDistance + 0.003));
+      }
+    }
+  }
+
+  return [...distances].sort((first, second) => first - second);
+}
+
+function drawNoiseHighlightSector(
+  firstRay,
+  secondRay,
+  playerScreenX,
+  playerScreenY,
+  noiseField,
+  originX,
+  originY,
+  rangeScale,
+  opacity,
+) {
+  const outerRadius = Math.max(
+    1,
+    noiseField.range * state.zoom * rangeScale,
+  );
+  const firstDistance = Math.max(0, firstRay.distance * rangeScale);
+  const secondDistance = Math.max(0, secondRay.distance * rangeScale);
+  const firstX = toScreenX(
+    originX + Math.cos(firstRay.angle) * firstDistance,
+  );
+  const firstY = toScreenY(
+    originY + Math.sin(firstRay.angle) * firstDistance,
+  );
+  const secondX = toScreenX(
+    originX + Math.cos(secondRay.angle) * secondDistance,
+  );
+  const secondY = toScreenY(
+    originY + Math.sin(secondRay.angle) * secondDistance,
+  );
+  const gradient = noiseContext.createRadialGradient(
+    playerScreenX,
+    playerScreenY,
+    0,
+    playerScreenX,
+    playerScreenY,
+    outerRadius,
+  );
+  let previousOffset = -1;
+
+  for (const distance of getNoiseGradientDistances(
+    firstRay,
+    secondRay,
+    noiseField.range,
+  )) {
+    const offset = clamp(distance / noiseField.range, 0, 1);
+
+    if (offset <= previousOffset) {
+      continue;
+    }
+
+    const energy =
+      (getNoiseRayEnergyAtDistance(
+        firstRay,
+        distance,
+        noiseField.intensity,
+      ) +
+        getNoiseRayEnergyAtDistance(
+          secondRay,
+          distance,
+          noiseField.intensity,
+        )) /
+      2;
+    const alpha =
+      noiseHighlightAlpha(energy, noiseField.intensity) * opacity;
+    gradient.addColorStop(offset, `rgba(232, 47, 34, ${alpha})`);
+    previousOffset = offset;
+  }
+
+  noiseContext.save();
+  noiseContext.beginPath();
+  noiseContext.moveTo(playerScreenX, playerScreenY);
+  noiseContext.lineTo(firstX, firstY);
+  noiseContext.lineTo(secondX, secondY);
+  noiseContext.closePath();
+  noiseContext.clip();
+  noiseContext.fillStyle = gradient;
+  noiseContext.fillRect(0, 0, state.width, state.height);
+  noiseContext.restore();
+}
+
+function drawNoisePropagation(timestamp) {
+  noiseContext.clearRect(0, 0, state.width, state.height);
+  const visual = noiseHighlightVisual(timestamp);
+
+  if (!visual) {
+    return;
+  }
+
+  const {
+    field: noiseField,
+    originX,
+    originY,
+    rangeScale,
+    opacity,
+  } = visual;
+  const frontier = noiseField.frontier ?? [];
+
+  if (frontier.length < 3) {
+    return;
+  }
+
+  const playerScreenX = toScreenX(originX);
+  const playerScreenY = toScreenY(originY);
+
+  noiseContext.save();
+  noiseContext.globalCompositeOperation = "source-over";
+
+  for (let index = 0; index < frontier.length; index += 1) {
+    drawNoiseHighlightSector(
+      frontier[index],
+      frontier[(index + 1) % frontier.length],
+      playerScreenX,
+      playerScreenY,
+      noiseField,
+      originX,
+      originY,
+      rangeScale,
+      opacity,
+    );
+  }
+
+  noiseContext.restore();
+}
+
+function getAudioContext() {
+  if (!state.audioEnabled) {
+    return null;
+  }
+
+  const AudioContextConstructor =
+    window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextConstructor) {
+    return null;
+  }
+
+  try {
+    if (!state.audioContext || state.audioContext.state === "closed") {
+      state.audioContext = new AudioContextConstructor();
+    }
+
+    if (state.audioContext.state === "suspended") {
+      const resumeResult = state.audioContext.resume();
+      if (resumeResult && typeof resumeResult.catch === "function") {
+        resumeResult.catch(() => {});
+      }
+    }
+
+    return state.audioContext;
+  } catch {
+    return null;
+  }
+}
+
+function playFootstepSound(profile, event) {
+  const audioContext = getAudioContext();
+  if (
+    !audioContext ||
+    typeof audioContext.createOscillator !== "function" ||
+    typeof audioContext.createGain !== "function"
+  ) {
+    return;
+  }
+
+  try {
+    const now = audioContext.currentTime;
+    const gain = audioContext.createGain();
+    const oscillator = audioContext.createOscillator();
+    const volume = state.audioVolume * (0.018 + profile.noise * 0.032);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume), now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+    oscillator.type = "triangle";
+    oscillator.frequency.setValueAtTime(profile.tone, now);
+    oscillator.frequency.exponentialRampToValueAtTime(
+      Math.max(45, profile.tone * 0.58),
+      now + 0.1,
+    );
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+    oscillator.start(now);
+    oscillator.stop(now + 0.11);
+
+    if (event.reflectionCount > 0) {
+      const echoGain = audioContext.createGain();
+      const echoOscillator = audioContext.createOscillator();
+      const echoStart = now + 0.07;
+      echoGain.gain.setValueAtTime(0.0001, echoStart);
+      echoGain.gain.exponentialRampToValueAtTime(
+        Math.max(0.0001, volume * 0.18),
+        echoStart + 0.008,
+      );
+      echoGain.gain.exponentialRampToValueAtTime(0.0001, echoStart + 0.08);
+      echoOscillator.type = "sine";
+      echoOscillator.frequency.setValueAtTime(profile.tone * 0.5, echoStart);
+      echoOscillator.connect(echoGain);
+      echoGain.connect(audioContext.destination);
+      echoOscillator.start(echoStart);
+      echoOscillator.stop(echoStart + 0.09);
+    }
+  } catch {
+    // Audio is an enhancement; movement and the noise simulation must remain available.
+  }
+}
+
+function emitMovementNoise(timestamp = performance.now(), profile = currentMovementProfile()) {
+  const propagation = buildNoisePropagation(
+    state.playerX,
+    state.playerY,
+    profile,
+  );
+  const event = {
+    timestamp,
+    mode: profile.mode,
+    intensity: profile.noise,
+    range: profile.range,
+    ...propagation,
+  };
+
+  state.noiseLastEvent = event;
+  state.noiseEvents.push(event);
+  if (state.noiseEvents.length > SOUND_MAX_EVENTS) {
+    state.noiseEvents.splice(0, state.noiseEvents.length - SOUND_MAX_EVENTS);
+  }
+  playFootstepSound(profile, event);
+  return event;
+}
+
+function recordMovementNoise(distance, timestamp) {
+  if (distance <= 0) {
+    return;
+  }
+
+  const profile = currentMovementProfile();
+  state.movementNoiseDistance += distance;
+
+  while (state.movementNoiseDistance >= profile.stepDistance) {
+    state.movementNoiseDistance -= profile.stepDistance;
+    emitMovementNoise(timestamp, profile);
+  }
+}
+
+function rayRectangleIntersectionDistance(
+  originX,
+  originY,
+  directionX,
+  directionY,
+  left,
+  top,
+  right,
+  bottom,
+  maximumDistance,
+) {
+  let entryDistance = -Infinity;
+  let exitDistance = Infinity;
+
+  function intersectAxis(origin, direction, min, max) {
+    if (Math.abs(direction) < 1e-9) {
+      return origin >= min && origin <= max ? null : false;
+    }
+
+    const near = (min - origin) / direction;
+    const far = (max - origin) / direction;
+    return [Math.min(near, far), Math.max(near, far)];
+  }
+
+  const horizontal = intersectAxis(
+    originX,
+    directionX,
+    left,
+    right,
+  );
+  const vertical = intersectAxis(
+    originY,
+    directionY,
+    top,
+    bottom,
+  );
+
+  if (horizontal === false || vertical === false) {
+    return null;
+  }
+
+  for (const interval of [horizontal, vertical]) {
+    if (!interval) {
+      continue;
+    }
+
+    entryDistance = Math.max(entryDistance, interval[0]);
+    exitDistance = Math.min(exitDistance, interval[1]);
+  }
+
+  if (
+    entryDistance > exitDistance ||
+    exitDistance < 0 ||
+    entryDistance > maximumDistance
+  ) {
+    return null;
+  }
+
+  return Math.max(0, entryDistance);
+}
+
+function nearestVisionPillarDistanceInTile(
+  originX,
+  originY,
+  directionX,
+  directionY,
+  minimumDistance,
+  maximumDistance,
+  tileX,
+  tileY,
+  pillars,
+) {
+  let nearestDistance = null;
+
+  for (const [pillarX, pillarY] of [
+    [tileX, tileY],
+    [tileX + 1, tileY],
+    [tileX, tileY + 1],
+    [tileX + 1, tileY + 1],
+  ]) {
+    if (!pillars.has(edgeKey(pillarX, pillarY))) {
+      continue;
+    }
+
+    const distance = rayRectangleIntersectionDistance(
+      originX,
+      originY,
+      directionX,
+      directionY,
+      pillarX - PILLAR_HALF_SIZE,
+      pillarY - PILLAR_HALF_SIZE,
+      pillarX + PILLAR_HALF_SIZE,
+      pillarY + PILLAR_HALF_SIZE,
+      maximumDistance,
+    );
+
+    if (
+      distance !== null &&
+      distance >= minimumDistance - 1e-9 &&
+      (nearestDistance === null || distance < nearestDistance)
+    ) {
+      nearestDistance = distance;
+    }
+  }
+
+  return nearestDistance;
+}
+
+function nearestVisionObstacleDistance(
+  originX,
+  originY,
+  directionX,
+  directionY,
+  maximumDistance,
+  obstacles,
+) {
+  const epsilon = 1e-9;
+  let tileX = Math.floor(originX);
+  let tileY = Math.floor(originY);
+  let currentDistance = 0;
+  const stepX = Math.sign(directionX);
+  const stepY = Math.sign(directionY);
+  const deltaDistanceX =
+    stepX === 0 ? Infinity : Math.abs(1 / directionX);
+  const deltaDistanceY =
+    stepY === 0 ? Infinity : Math.abs(1 / directionY);
+  let nextVerticalDistance =
+    stepX > 0
+      ? (tileX + 1 - originX) / directionX
+      : stepX < 0
+        ? (originX - tileX) / -directionX
+        : Infinity;
+  let nextHorizontalDistance =
+    stepY > 0
+      ? (tileY + 1 - originY) / directionY
+      : stepY < 0
+        ? (originY - tileY) / -directionY
+        : Infinity;
+
+  while (
+    Math.min(nextVerticalDistance, nextHorizontalDistance) <=
+      maximumDistance + epsilon
+  ) {
+    const nextCrossingDistance = Math.min(
+      nextVerticalDistance,
+      nextHorizontalDistance,
+      maximumDistance,
+    );
+    const pillarDistance = nearestVisionPillarDistanceInTile(
+      originX,
+      originY,
+      directionX,
+      directionY,
+      currentDistance,
+      nextCrossingDistance,
+      tileX,
+      tileY,
+      obstacles.pillars,
+    );
+
+    if (pillarDistance !== null) {
+      return pillarDistance;
+    }
+
+    if (nextVerticalDistance < nextHorizontalDistance - epsilon) {
+      const crossingY = originY + directionY * nextVerticalDistance;
+      const wallX = stepX > 0 ? tileX + 1 : tileX;
+
+      if (
+        hasVisionVerticalWall(obstacles.verticalWalls, wallX, crossingY)
+      ) {
+        return nextVerticalDistance;
+      }
+
+      tileX += stepX;
+      currentDistance = nextVerticalDistance;
+      nextVerticalDistance += deltaDistanceX;
+      continue;
+    }
+
+    if (nextHorizontalDistance < nextVerticalDistance - epsilon) {
+      const crossingX = originX + directionX * nextHorizontalDistance;
+      const wallY = stepY > 0 ? tileY + 1 : tileY;
+
+      if (
+        hasVisionHorizontalWall(obstacles.horizontalWalls, crossingX, wallY)
+      ) {
+        return nextHorizontalDistance;
+      }
+
+      tileY += stepY;
+      currentDistance = nextHorizontalDistance;
+      nextHorizontalDistance += deltaDistanceY;
+      continue;
+    }
+
+    const crossingDistance = nextVerticalDistance;
+    const crossingY = originY + directionY * crossingDistance;
+    const crossingX = originX + directionX * crossingDistance;
+    const wallX = stepX > 0 ? tileX + 1 : tileX;
+    const wallY = stepY > 0 ? tileY + 1 : tileY;
+
+    if (
+      hasVisionVerticalWall(obstacles.verticalWalls, wallX, crossingY) ||
+      hasVisionHorizontalWall(obstacles.horizontalWalls, crossingX, wallY)
+    ) {
+      return crossingDistance;
+    }
+
+    tileX += stepX;
+    tileY += stepY;
+    currentDistance = crossingDistance;
+    nextVerticalDistance += deltaDistanceX;
+    nextHorizontalDistance += deltaDistanceY;
+  }
+
+  const pillarDistance = nearestVisionPillarDistanceInTile(
+    originX,
+    originY,
+    directionX,
+    directionY,
+    currentDistance,
+    maximumDistance,
+    tileX,
+    tileY,
+    obstacles.pillars,
+  );
+
+  return pillarDistance ?? maximumDistance;
+}
+
+function hasLineOfSight(targetX, targetY, obstacles) {
+  const deltaX = targetX - state.playerX;
+  const deltaY = targetY - state.playerY;
+  const distance = Math.hypot(deltaX, deltaY);
+
+  if (distance <= 1e-9) {
+    return true;
+  }
+
+  const obstacleDistance = nearestVisionObstacleDistance(
+    state.playerX,
+    state.playerY,
+    deltaX / distance,
+    deltaY / distance,
+    distance,
+    obstacles,
+  );
+
+  return obstacleDistance >= distance - VISION_SURFACE_OFFSET;
+}
+
+function traceVisionRay(angle, obstacles) {
+  const obstacleDistance = nearestVisionObstacleDistance(
+    state.playerX,
+    state.playerY,
+    Math.cos(angle),
+    Math.sin(angle),
+    VISION_RADIUS,
+    obstacles,
+  );
+
+  return Math.max(0, obstacleDistance - VISION_SURFACE_OFFSET);
+}
+
+function normalizeAngle(angle) {
+  const fullTurn = Math.PI * 2;
+  const normalized = angle % fullTurn;
+  return normalized < 0 ? normalized + fullTurn : normalized;
+}
+
+function collectVisionRayVertices(obstacles) {
+  const vertices = new Map();
+
+  function addVertex(x, y) {
+    const key = `${x},${y}`;
+
+    if (!vertices.has(key)) {
+      vertices.set(key, { x, y });
+    }
+  }
+
+  for (const key of obstacles.verticalWalls) {
+    const [x, y] = key.split(",").map(Number);
+    addVertex(x, y);
+    addVertex(x, y + 1);
+  }
+
+  for (const key of obstacles.horizontalWalls) {
+    const [x, y] = key.split(",").map(Number);
+    addVertex(x, y);
+    addVertex(x + 1, y);
+  }
+
+  for (const key of obstacles.pillars) {
+    const [x, y] = key.split(",").map(Number);
+    addVertex(x - PILLAR_HALF_SIZE, y - PILLAR_HALF_SIZE);
+    addVertex(x + PILLAR_HALF_SIZE, y - PILLAR_HALF_SIZE);
+    addVertex(x + PILLAR_HALF_SIZE, y + PILLAR_HALF_SIZE);
+    addVertex(x - PILLAR_HALF_SIZE, y + PILLAR_HALF_SIZE);
+  }
+
+  return vertices.values();
+}
+
+function buildVisibilityRays(obstacles) {
+  const angles = new Map();
+
+  function addAngle(angle) {
+    const normalized = normalizeAngle(angle);
+    const key = Math.round(normalized * 1e8);
+
+    if (!angles.has(key)) {
+      angles.set(key, normalized);
+    }
+  }
+
+  for (let index = 0; index < VISION_BASE_RAY_COUNT; index += 1) {
+    addAngle((index / VISION_BASE_RAY_COUNT) * Math.PI * 2);
+  }
+
+  for (const vertex of collectVisionRayVertices(obstacles)) {
+    const deltaX = vertex.x - state.playerX;
+    const deltaY = vertex.y - state.playerY;
+
+    if (Math.hypot(deltaX, deltaY) > VISION_RADIUS + 1) {
+      continue;
+    }
+
+    const angle = Math.atan2(deltaY, deltaX);
+    addAngle(angle - VISION_VERTEX_RAY_OFFSET);
+    addAngle(angle + VISION_VERTEX_RAY_OFFSET);
+  }
+
+  return [...angles.values()]
+    .sort((first, second) => first - second)
+    .map((angle) => ({
+      angle,
+      distance: traceVisionRay(angle, obstacles),
+    }));
+}
+
+function updateVisibility(force = false) {
+  if (state.perspectiveMode) {
+    return;
+  }
+
+  const playerTileX = Math.floor(state.playerX);
+  const playerTileY = Math.floor(state.playerY);
+  const positionX = Math.round(state.playerX * 4);
+  const positionY = Math.round(state.playerY * 4);
+  const signature = `${state.seedHash}|${CHUNK_SIZE}|${positionX},${positionY}`;
+
+  if (!force && signature === state.visibilitySignature) {
+    return;
+  }
+
+  const obstacles = collectVisionObstacles(playerTileX, playerTileY);
+  const visibilityRays = buildVisibilityRays(obstacles);
+  const visibleTiles = new Set();
+  const minX = playerTileX - VISION_RADIUS;
+  const maxX = playerTileX + VISION_RADIUS;
+  const minY = playerTileY - VISION_RADIUS;
+  const maxY = playerTileY + VISION_RADIUS;
+
+  for (let y = minY; y <= maxY; y += 1) {
+    for (let x = minX; x <= maxX; x += 1) {
+      const targetX = x + 0.5;
+      const targetY = y + 0.5;
+
+      if (
+        Math.hypot(targetX - state.playerX, targetY - state.playerY) >
+        VISION_RADIUS + 0.45
+      ) {
+        continue;
+      }
+
+      if (
+        (x === playerTileX && y === playerTileY) ||
+        hasLineOfSight(targetX, targetY, obstacles)
+      ) {
+        const key = visibilityTileKey(x, y);
+        visibleTiles.add(key);
+        rememberExploredTile(x, y);
+      }
+    }
+  }
+
+  state.visibleTiles = visibleTiles;
+  state.visibilityRays = visibilityRays;
+  state.visibilitySignature = signature;
+}
+
+function drawExplorationTransition(x, y, direction) {
+  const left = toScreenX(x);
+  const top = toScreenY(y);
+  const size = state.zoom;
+  let gradient;
+  let transitionLeft = left;
+  let transitionTop = top;
+  let transitionWidth = size;
+  let transitionHeight = size;
+
+  if (direction === "east") {
+    gradient = fogContext.createLinearGradient(
+      left + size,
+      top,
+      left + size * 2,
+      top,
+    );
+    transitionLeft = left + size;
+  } else if (direction === "west") {
+    gradient = fogContext.createLinearGradient(
+      left,
+      top,
+      left - size,
+      top,
+    );
+    transitionLeft = left - size;
+  } else if (direction === "south") {
+    gradient = fogContext.createLinearGradient(
+      left,
+      top + size,
+      left,
+      top + size * 2,
+    );
+    transitionTop = top + size;
+  } else {
+    gradient = fogContext.createLinearGradient(
+      left,
+      top,
+      left,
+      top - size,
+    );
+    transitionTop = top - size;
+  }
+
+  gradient.addColorStop(0, `rgba(0, 0, 0, ${EXPLORED_FOG_CLEAR_ALPHA})`);
+  gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
+  fogContext.fillStyle = gradient;
+  fogContext.fillRect(
+    transitionLeft,
+    transitionTop,
+    transitionWidth,
+    transitionHeight,
+  );
+}
+
+function getVisionRayScreenPoint(ray, distance = ray.distance) {
+  return {
+    x: toScreenX(state.playerX + Math.cos(ray.angle) * distance),
+    y: toScreenY(state.playerY + Math.sin(ray.angle) * distance),
+  };
+}
+
+function drawVisibleVisionFan() {
+  if (state.visibilityRays.length < 3) {
+    return;
+  }
+
+  const playerScreenX = toScreenX(state.playerX);
+  const playerScreenY = toScreenY(state.playerY);
+
+  function traceVisionFanPath() {
+    fogContext.beginPath();
+    fogContext.moveTo(playerScreenX, playerScreenY);
+
+    for (const ray of state.visibilityRays) {
+      const point = getVisionRayScreenPoint(ray);
+      fogContext.lineTo(point.x, point.y);
+    }
+
+    fogContext.closePath();
+  }
+
+  fogContext.fillStyle = "#000000";
+  traceVisionFanPath();
+  fogContext.fill();
+  fogContext.save();
+  fogContext.globalCompositeOperation = "source-over";
+  traceVisionFanPath();
+  fogContext.clip();
+
+  const outerRadius = state.zoom * VISION_RADIUS;
+  const innerRadius = Math.max(
+    0,
+    state.zoom * (VISION_RADIUS - VISION_EDGE_FADE_DISTANCE),
+  );
+  const gradient = fogContext.createRadialGradient(
+    playerScreenX,
+    playerScreenY,
+    innerRadius,
+    playerScreenX,
+    playerScreenY,
+    outerRadius,
+  );
+  gradient.addColorStop(0, "rgba(0, 0, 0, 0)");
+  gradient.addColorStop(1, `rgba(0, 0, 0, ${EXPLORED_FOG_OPACITY})`);
+  fogContext.fillStyle = gradient;
+  fogContext.fillRect(0, 0, state.width, state.height);
+  fogContext.restore();
+}
+
+function drawFogOfWar(bounds) {
+  fogContext.clearRect(0, 0, state.width, state.height);
+
+  if (state.perspectiveMode) {
+    return;
+  }
+
+  updateVisibility();
+  fogContext.save();
+  fogContext.fillStyle = "#000000";
+  fogContext.fillRect(0, 0, state.width, state.height);
+  fogContext.globalCompositeOperation = "destination-out";
+
+  for (let y = bounds.top; y <= bounds.bottom; y += 1) {
+    for (let x = bounds.left; x <= bounds.right; x += 1) {
+      if (!state.exploredTiles.has(visibilityTileKey(x, y))) {
+        continue;
+      }
+
+      fogContext.fillStyle = `rgba(0, 0, 0, ${EXPLORED_FOG_CLEAR_ALPHA})`;
+      fogContext.fillRect(
+        toScreenX(x),
+        toScreenY(y),
+        state.zoom,
+        state.zoom,
+      );
+    }
+  }
+
+  for (let y = bounds.top; y <= bounds.bottom; y += 1) {
+    for (let x = bounds.left; x <= bounds.right; x += 1) {
+      if (!state.exploredTiles.has(visibilityTileKey(x, y))) {
+        continue;
+      }
+
+      const neighbors = [
+        [x - 1, y, "west"],
+        [x + 1, y, "east"],
+        [x, y - 1, "north"],
+        [x, y + 1, "south"],
+      ];
+
+      for (const [neighborX, neighborY, direction] of neighbors) {
+        if (!state.exploredTiles.has(visibilityTileKey(neighborX, neighborY))) {
+          drawExplorationTransition(x, y, direction);
+        }
+      }
+    }
+  }
+
+  drawVisibleVisionFan();
+  fogContext.restore();
+}
+
+function clearStaticChunkLayerCache() {
+  for (const layer of state.staticChunkLayerCache.values()) {
+    layer.canvas.close?.();
+  }
+
+  state.staticChunkLayerCache.clear();
+  state.staticChunkLayerPixels = 0;
+}
+
+function staticLayerConfigSignature() {
+  return [
+    state.seedHash,
+    CHUNK_SIZE,
+    ...BIOME_TYPES.map((type) => state.biomeWeights[type] ?? 0),
+    ...BIOME_TYPES.map((type) => state.biomeSizeLevels[type] ?? 0),
+  ].join("|");
+}
+
+function getStableStaticLayerZoom() {
+  const roundedZoom = Math.round(state.zoom);
+
+  if (
+    state.zoomAnimationFrame ||
+    Math.abs(state.zoom - roundedZoom) > 0.001 ||
+    (typeof OffscreenCanvas !== "function" &&
+      typeof document.createElement !== "function")
+  ) {
+    return 0;
+  }
+
+  return roundedZoom;
+}
+
+function createStaticLayerCanvas(pixelWidth, pixelHeight) {
+  if (typeof OffscreenCanvas === "function") {
+    return new OffscreenCanvas(pixelWidth, pixelHeight);
+  }
+
+  const layerCanvas = document.createElement("canvas");
+  layerCanvas.width = pixelWidth;
+  layerCanvas.height = pixelHeight;
+  return layerCanvas;
+}
+
+function drawStaticLight(targetContext, light, originX, originY, zoom) {
+  const x = (light.x + 0.5 - originX) * zoom;
+  const y = (light.y + 0.5 - originY) * zoom;
+  const width = Math.max(5, zoom * 0.72);
+  const height = Math.max(3, zoom * 0.22);
+  targetContext.fillStyle = `rgba(255, 247, 184, ${light.intensity * 0.24})`;
+  targetContext.fillRect(x - width / 2, y - height / 2, width, height);
+  targetContext.fillStyle = `rgba(255, 255, 211, ${light.intensity})`;
+  targetContext.fillRect(
+    x - width * 0.38,
+    y - height * 0.23,
+    width * 0.76,
+    Math.max(1, height * 0.45),
+  );
+}
+
+function createStaticChunkLayer(chunkX, chunkY, zoom, pixelWidth, pixelHeight) {
+  const layerCanvas = createStaticLayerCanvas(pixelWidth, pixelHeight);
+  const layerContext = layerCanvas.getContext("2d");
+  const originX = chunkToWorldOrigin(chunkX);
+  const originY = chunkToWorldOrigin(chunkY);
+
+  layerContext.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+
+  for (let localY = 0; localY < CHUNK_SIZE; localY += 1) {
+    for (let localX = 0; localX < CHUNK_SIZE; localX += 1) {
+      const worldX = originX + localX;
+      const worldY = originY + localY;
+      const layerX = localX * zoom;
+      const layerY = localY * zoom;
+      layerContext.fillStyle = getFloorColor(worldX, worldY);
+      layerContext.fillRect(layerX, layerY, zoom + 0.75, zoom + 0.75);
+
+      if (zoom > 18) {
+        const speckle = hashText(`${state.seedHash}|fibre|${worldX}|${worldY}`);
+        layerContext.fillStyle =
+          speckle % 3 === 0
+            ? "rgba(78, 71, 24, 0.11)"
+            : "rgba(255, 244, 143, 0.07)";
+        layerContext.fillRect(
+          layerX + zoom * 0.16,
+          layerY + zoom * 0.26,
+          zoom * 0.5,
+          Math.max(1, zoom * 0.035),
+        );
+      }
+    }
+  }
+
+  for (const light of getChunkPlan(chunkX, chunkY).lights) {
+    drawStaticLight(layerContext, light, originX, originY, zoom);
+  }
+
+  return layerCanvas;
+}
+
+function getStaticChunkLayer(chunkX, chunkY, zoom) {
+  const pixelWidth = Math.ceil(CHUNK_SIZE * zoom * state.dpr);
+  const pixelHeight = Math.ceil(CHUNK_SIZE * zoom * state.dpr);
+  const pixels = pixelWidth * pixelHeight;
+  const key = `${staticLayerConfigSignature()}|${chunkX},${chunkY}|${zoom}|${state.dpr}`;
+  const cached = state.staticChunkLayerCache.get(key);
+
+  if (cached) {
+    state.staticChunkLayerCache.delete(key);
+    state.staticChunkLayerCache.set(key, cached);
+    return cached.canvas;
+  }
+
+  const canvas = createStaticChunkLayer(
+    chunkX,
+    chunkY,
+    zoom,
+    pixelWidth,
+    pixelHeight,
+  );
+
+  if (pixels > MAX_CACHED_STATIC_LAYER_PIXELS) {
+    return canvas;
+  }
+
+  while (
+    state.staticChunkLayerCache.size >= MAX_CACHED_STATIC_LAYERS ||
+    state.staticChunkLayerPixels + pixels > MAX_CACHED_STATIC_LAYER_PIXELS
+  ) {
+    const oldestKey = state.staticChunkLayerCache.keys().next().value;
+    const oldest = state.staticChunkLayerCache.get(oldestKey);
+    state.staticChunkLayerCache.delete(oldestKey);
+    state.staticChunkLayerPixels -= oldest.pixels;
+    oldest.canvas.close?.();
+  }
+
+  state.staticChunkLayerCache.set(key, { canvas, pixels });
+  state.staticChunkLayerPixels += pixels;
+  return canvas;
+}
+
+function drawGrid(bounds) {
+  const gridAlpha = state.zoom > 24 ? 0.075 : 0.035;
+
+  context.strokeStyle = `rgba(72, 66, 25, ${gridAlpha})`;
+  context.lineWidth = 1;
+  context.beginPath();
+
+  for (let x = bounds.left; x <= bounds.right + 1; x += 1) {
+    const screenX = Math.round(toScreenX(x)) + 0.5;
+    context.moveTo(screenX, 0);
+    context.lineTo(screenX, state.height);
+  }
+
+  for (let y = bounds.top; y <= bounds.bottom + 1; y += 1) {
+    const screenY = Math.round(toScreenY(y)) + 0.5;
+    context.moveTo(0, screenY);
+    context.lineTo(state.width, screenY);
+  }
+
+  context.stroke();
+}
+
+function drawFloor(bounds) {
+  const cachedZoom = getStableStaticLayerZoom();
+
+  if (cachedZoom) {
+    const minChunkX = worldToChunk(bounds.left);
+    const maxChunkX = worldToChunk(bounds.right);
+    const minChunkY = worldToChunk(bounds.top);
+    const maxChunkY = worldToChunk(bounds.bottom);
+
+    for (let chunkY = minChunkY; chunkY <= maxChunkY; chunkY += 1) {
+      for (let chunkX = minChunkX; chunkX <= maxChunkX; chunkX += 1) {
+        const originX = chunkToWorldOrigin(chunkX);
+        const originY = chunkToWorldOrigin(chunkY);
+        const layer = getStaticChunkLayer(chunkX, chunkY, cachedZoom);
+        context.drawImage(
+          layer,
+          toScreenX(originX),
+          toScreenY(originY),
+          CHUNK_SIZE * cachedZoom,
+          CHUNK_SIZE * cachedZoom,
+        );
+      }
+    }
+
+    drawGrid(bounds);
+    return true;
+  }
+
+  for (let y = bounds.top; y <= bounds.bottom; y += 1) {
+    for (let x = bounds.left; x <= bounds.right; x += 1) {
+      const screenX = toScreenX(x);
+      const screenY = toScreenY(y);
+      context.fillStyle = getFloorColor(x, y);
+      context.fillRect(screenX, screenY, state.zoom + 0.75, state.zoom + 0.75);
+
+      if (state.zoom > 18) {
+        const speckle = hashText(`${state.seedHash}|fibre|${x}|${y}`);
+        context.fillStyle =
+          speckle % 3 === 0
+            ? "rgba(78, 71, 24, 0.11)"
+            : "rgba(255, 244, 143, 0.07)";
+        context.fillRect(
+          screenX + state.zoom * 0.16,
+          screenY + state.zoom * 0.26,
+          state.zoom * 0.5,
+          Math.max(1, state.zoom * 0.035),
+        );
+      }
+    }
+  }
+
+  drawGrid(bounds);
+  return false;
+}
+
+function drawLights(bounds) {
+  const minChunkX = worldToChunk(bounds.left);
+  const maxChunkX = worldToChunk(bounds.right);
+  const minChunkY = worldToChunk(bounds.top);
+  const maxChunkY = worldToChunk(bounds.bottom);
+
+  for (let chunkY = minChunkY; chunkY <= maxChunkY; chunkY += 1) {
+    for (let chunkX = minChunkX; chunkX <= maxChunkX; chunkX += 1) {
+      const plan = getChunkPlan(chunkX, chunkY);
+
+      for (const light of plan.lights) {
+        if (
+          light.x < bounds.left ||
+          light.x > bounds.right ||
+          light.y < bounds.top ||
+          light.y > bounds.bottom
+        ) {
+          continue;
+        }
+
+        drawStaticLight(
+          context,
+          light,
+          state.cameraX - state.width / (2 * state.zoom),
+          state.cameraY - state.height / (2 * state.zoom),
+          state.zoom,
+        );
+      }
+    }
+  }
+}
+
+function drawWallSegment(x1, y1, x2, y2) {
+  const screenX1 = toScreenX(x1);
+  const screenY1 = toScreenY(y1);
+  const screenX2 = toScreenX(x2);
+  const screenY2 = toScreenY(y2);
+  const outerWidth = clamp(state.zoom * 0.29, 4, 18);
+  const innerWidth = Math.max(2, outerWidth * 0.63);
+
+  context.lineCap = "square";
+  context.strokeStyle = "rgba(45, 43, 22, 0.56)";
+  context.lineWidth = outerWidth + 3;
+  context.beginPath();
+  context.moveTo(screenX1 + 1.2, screenY1 + 1.8);
+  context.lineTo(screenX2 + 1.2, screenY2 + 1.8);
+  context.stroke();
+
+  context.strokeStyle = "#4b4928";
+  context.lineWidth = outerWidth;
+  context.beginPath();
+  context.moveTo(screenX1, screenY1);
+  context.lineTo(screenX2, screenY2);
+  context.stroke();
+
+  context.strokeStyle = "#e2cf58";
+  context.lineWidth = innerWidth;
+  context.beginPath();
+  context.moveTo(screenX1, screenY1);
+  context.lineTo(screenX2, screenY2);
+  context.stroke();
+
+  context.strokeStyle = "rgba(255, 246, 154, 0.56)";
+  context.lineWidth = Math.max(1, innerWidth * 0.12);
+  context.beginPath();
+  context.moveTo(screenX1 - 0.4, screenY1 - 0.4);
+  context.lineTo(screenX2 - 0.4, screenY2 - 0.4);
+  context.stroke();
+}
+
+function drawPillar(x, y, standalone = false) {
+  const screenX = toScreenX(x);
+  const screenY = toScreenY(y);
+  const size = standalone
+    ? clamp(state.zoom * 0.42, 7, 21)
+    : clamp(state.zoom * 0.31, 5, 17);
+  const half = size / 2;
+
+  context.fillStyle = "rgba(37, 38, 22, 0.42)";
+  context.fillRect(screenX - half + 2, screenY - half + 3, size, size);
+  context.fillStyle = "#4b4928";
+  context.fillRect(screenX - half, screenY - half, size, size);
+  context.fillStyle = "#e2cf58";
+  context.fillRect(
+    screenX - half + size * 0.19,
+    screenY - half + size * 0.17,
+    size * 0.56,
+    size * 0.52,
+  );
+}
+
+function isWallVertex(x, y) {
+  return (
+    hasHorizontalWall(x - 1, y) ||
+    hasHorizontalWall(x, y) ||
+    hasVerticalWall(x, y - 1) ||
+    hasVerticalWall(x, y)
+  );
+}
+
+function getVisibleFreePillars(bounds) {
+  const pillars = new Map();
+  const minChunkX = worldToChunk(bounds.left);
+  const maxChunkX = worldToChunk(bounds.right);
+  const minChunkY = worldToChunk(bounds.top);
+  const maxChunkY = worldToChunk(bounds.bottom);
+
+  for (let chunkY = minChunkY; chunkY <= maxChunkY; chunkY += 1) {
+    for (let chunkX = minChunkX; chunkX <= maxChunkX; chunkX += 1) {
+      const plan = getChunkPlan(chunkX, chunkY);
+      if (plan.regionProfile.type !== "columns") {
+        continue;
+      }
+
+      for (const key of plan.freePillars) {
+        const [x, y] = key.split(",").map(Number);
+        if (
+          x >= bounds.left &&
+          x <= bounds.right + 1 &&
+          y >= bounds.top &&
+          y <= bounds.bottom + 1 &&
+          !isWallVertex(x, y)
+        ) {
+          pillars.set(key, { x, y });
+        }
+      }
+    }
+  }
+
+  return pillars;
+}
+
+function getAdjacentChunkCoordinates(x, y) {
+  return [
+    [worldToChunk(x), worldToChunk(y)],
+    [worldToChunk(x - 1), worldToChunk(y)],
+    [worldToChunk(x), worldToChunk(y - 1)],
+    [worldToChunk(x - 1), worldToChunk(y - 1)],
+  ];
+}
+
+function isFreePillarVertex(x, y) {
+  const key = edgeKey(x, y);
+
+  return (
+    !isWallVertex(x, y) &&
+    getAdjacentChunkCoordinates(x, y).some(([chunkX, chunkY]) =>
+      getChunkPlan(chunkX, chunkY).freePillars.has(key),
+    )
+  );
+}
+
+function isPillarVertex(x, y) {
+  return isFreePillarVertex(x, y);
+}
+
+function circleTouchesRectangle(
+  playerX,
+  playerY,
+  left,
+  top,
+  right,
+  bottom,
+) {
+  const nearestX = clamp(
+    playerX,
+    left,
+    right,
+  );
+  const nearestY = clamp(
+    playerY,
+    top,
+    bottom,
+  );
+  const distanceX = playerX - nearestX;
+  const distanceY = playerY - nearestY;
+
+  return (
+    distanceX * distanceX + distanceY * distanceY <=
+    PLAYER_RADIUS * PLAYER_RADIUS
+  );
+}
+
+function circleTouchesPillar(playerX, playerY, pillarX, pillarY) {
+  return circleTouchesRectangle(
+    playerX,
+    playerY,
+    pillarX - PILLAR_HALF_SIZE,
+    pillarY - PILLAR_HALF_SIZE,
+    pillarX + PILLAR_HALF_SIZE,
+    pillarY + PILLAR_HALF_SIZE,
+  );
+}
+
+function touchesPillar(playerX, playerY) {
+  const reach = PILLAR_HALF_SIZE + PLAYER_RADIUS;
+  const minX = Math.floor(playerX - reach);
+  const maxX = Math.ceil(playerX + reach);
+  const minY = Math.floor(playerY - reach);
+  const maxY = Math.ceil(playerY + reach);
+
+  for (let y = minY; y <= maxY; y += 1) {
+    for (let x = minX; x <= maxX; x += 1) {
+      if (
+        isPillarVertex(x, y) &&
+        circleTouchesPillar(playerX, playerY, x, y)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function touchesWall(playerX, playerY) {
+  const reach = PLAYER_RADIUS + WALL_HALF_THICKNESS;
+  const minX = Math.floor(playerX - reach);
+  const maxX = Math.ceil(playerX + reach);
+  const minY = Math.floor(playerY - reach);
+  const maxY = Math.ceil(playerY + reach);
+
+  for (let y = minY; y <= maxY; y += 1) {
+    for (let x = minX; x <= maxX; x += 1) {
+      if (
+        hasVerticalWall(x, y) &&
+        circleTouchesRectangle(
+          playerX,
+          playerY,
+          x - WALL_HALF_THICKNESS,
+          y - WALL_HALF_THICKNESS,
+          x + WALL_HALF_THICKNESS,
+          y + 1 + WALL_HALF_THICKNESS,
+        )
+      ) {
+        return true;
+      }
+
+      if (
+        hasHorizontalWall(x, y) &&
+        circleTouchesRectangle(
+          playerX,
+          playerY,
+          x - WALL_HALF_THICKNESS,
+          y - WALL_HALF_THICKNESS,
+          x + 1 + WALL_HALF_THICKNESS,
+          y + WALL_HALF_THICKNESS,
+        )
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function touchesSolid(playerX, playerY) {
+  return touchesWall(playerX, playerY) || touchesPillar(playerX, playerY);
+}
+
+function resolveSolidAxisMovement(start, target, fixed, axis) {
+  const intersects = (value) =>
+    axis === "x"
+      ? touchesSolid(value, fixed)
+      : touchesSolid(fixed, value);
+
+  if (!intersects(target)) {
+    return { value: target, blocked: false };
+  }
+
+  let low = 0;
+  let high = 1;
+  for (let index = 0; index < 12; index += 1) {
+    const progress = (low + high) / 2;
+    const value = start + (target - start) * progress;
+
+    if (intersects(value)) {
+      high = progress;
+    } else {
+      low = progress;
+    }
+  }
+
+  return {
+    value: start + (target - start) * low,
+    blocked: true,
+  };
+}
+
+function drawWallsAndColumns(bounds) {
+  const hidePillars = state.zoom <= PILLAR_HIDE_ZOOM;
+  let wallCount = 0;
+
+  for (let y = bounds.top; y <= bounds.bottom + 1; y += 1) {
+    for (let x = bounds.left; x <= bounds.right; x += 1) {
+      if (hasHorizontalWall(x, y)) {
+        drawWallSegment(x, y, x + 1, y);
+        wallCount += 1;
+      }
+    }
+  }
+
+  for (let y = bounds.top; y <= bounds.bottom; y += 1) {
+    for (let x = bounds.left; x <= bounds.right + 1; x += 1) {
+      if (hasVerticalWall(x, y)) {
+        drawWallSegment(x, y, x, y + 1);
+        wallCount += 1;
+      }
+    }
+  }
+
+  let freePillarCount = 0;
+  if (!hidePillars) {
+    for (const pillar of getVisibleFreePillars(bounds).values()) {
+      drawPillar(pillar.x, pillar.y, true);
+      freePillarCount += 1;
+    }
+  }
+
+  state.renderWallCount = wallCount;
+  state.renderFreePillarCount = freePillarCount;
+}
+
+function drawPlayer() {
+  const x = toScreenX(state.playerX);
+  const y = toScreenY(state.playerY);
+  const radius = clamp(state.zoom * 0.19, 4, 12);
+
+  context.fillStyle = "rgba(9, 25, 25, 0.35)";
+  context.beginPath();
+  context.arc(x + 2, y + 3, radius + 2, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = "#103d3c";
+  context.beginPath();
+  context.arc(x, y, radius + 1.5, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = "#5ee2ca";
+  context.beginPath();
+  context.arc(x, y, radius, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = "#eaffd6";
+  context.beginPath();
+  context.arc(x - radius * 0.25, y - radius * 0.25, Math.max(1.3, radius * 0.27), 0, Math.PI * 2);
+  context.fill();
+}
+
+function updateReadouts(bounds) {
+  const chunkX = worldToChunk(Math.floor(state.playerX));
+  const chunkY = worldToChunk(Math.floor(state.playerY));
+  const zone = getRegionProfileForChunk(chunkX, chunkY);
+  const profile = currentMovementProfile();
+  const latestNoise =
+    state.noiseLastEvent &&
+    performance.now() - state.noiseLastEvent.timestamp < SOUND_EVENT_LIFETIME
+      ? state.noiseLastEvent
+      : null;
+  const formatCoordinate = (value) =>
+    `${value >= 0 ? "+" : "-"}${Math.abs(value).toFixed(2).padStart(5, "0")}`;
+
+  coordinateReadout.textContent = `X ${formatCoordinate(state.playerX)} / Y ${formatCoordinate(state.playerY)}`;
+  nearbyReadout.textContent =
+    state.language === "zh"
+      ? `${state.renderWallCount} ${t("walls")} / ${state.renderFreePillarCount} ${t("columns")}`
+      : `${state.renderWallCount} ${t("walls")} / ${state.renderFreePillarCount} ${t("columns")}`;
+  seedReadout.textContent = state.seed;
+  positionReadout.textContent = `${formatCoordinate(state.playerX)}, ${formatCoordinate(state.playerY)}`;
+  chunkReadout.textContent = `${formatSignedCoordinate(chunkX)}, ${formatSignedCoordinate(chunkY)}`;
+  regionReadout.textContent = `${formatSignedCoordinate(zone.regionX)}, ${formatSignedCoordinate(zone.regionY)}`;
+  zoneReadout.textContent = formatZone(zone);
+  hoverZoneReadout.textContent = state.hover
+    ? formatZone(state.hover.profile)
+    : "--";
+  zoomReadout.textContent = `${Math.round((state.zoom / INITIAL_ZOOM) * 100)}% / ${Math.round(state.zoom)} px`;
+  viewportReadout.textContent = `${state.renderTileWidth} x ${state.renderTileHeight} ${t("tiles")}`;
+  wallStatsReadout.textContent = `${state.renderWallCount} ${t("walls")} / ${state.renderFreePillarCount} ${t("columns")}`;
+  performanceReadout.textContent = `${state.renderDurationMs.toFixed(1)} ms / ${Math.round(state.renderActualFps)} FPS / ${state.chunkCache.size} ${t("cache")}`;
+  renderRateReadout.textContent = `${renderRateLabel()} / ${Math.round(state.renderActualFps) || "--"} FPS`;
+  movementReadout.textContent = `${movementModeLabel(profile.mode)} / ${Math.round(profile.speedMultiplier * 100)}%`;
+  const noisePercent = Math.round(
+    (latestNoise?.intensity ?? profile.noise) * 100,
+  );
+  const noiseRange = (latestNoise?.range ?? profile.range).toFixed(1);
+  const wallHitCount = latestNoise?.wallHits ?? 0;
+  const echoCount = latestNoise?.reflectionCount ?? 0;
+  noiseReadout.textContent =
+    state.language === "zh"
+      ? `${noisePercent}% / ${noiseRange}格 / 墙${wallHitCount} / 反${echoCount}`
+      : `${noisePercent}% / ${noiseRange}T / W${wallHitCount} / E${echoCount}`;
+
+  canvas.setAttribute(
+    "aria-label",
+    `${zoneLabel(zone.type)}: ${state.playerX}, ${state.playerY}`,
+  );
+}
+
+function renderNow(timestamp) {
+  if (!state.width || !state.height) {
+    return;
+  }
+
+  if (state.lastRenderTimestamp) {
+    const instantaneousFps = 1000 / Math.max(1, timestamp - state.lastRenderTimestamp);
+    state.renderActualFps = state.renderActualFps
+      ? state.renderActualFps * 0.8 + instantaneousFps * 0.2
+      : instantaneousFps;
+  }
+  state.lastRenderTimestamp = timestamp;
+  pruneNoiseEvents(performance.now());
+
+  const renderStarted = performance.now();
+  const bounds = visibleBounds();
+  state.renderTileWidth = bounds.right - bounds.left + 1;
+  state.renderTileHeight = bounds.bottom - bounds.top + 1;
+  context.clearRect(0, 0, state.width, state.height);
+  context.fillStyle = "#454820";
+  context.fillRect(0, 0, state.width, state.height);
+
+  const drewCachedStaticLayers = drawFloor(bounds);
+  if (!drewCachedStaticLayers) {
+    drawLights(bounds);
+  }
+  drawWallsAndColumns(bounds);
+  drawFogOfWar(bounds);
+  drawPlayer();
+  drawNoisePropagation(timestamp);
+  state.renderDurationMs = performance.now() - renderStarted;
+  updateReadouts(bounds);
+}
+
+function render() {
+  scheduleRender();
+}
+
+function scheduleRender() {
+  if (state.renderQueued) {
+    return;
+  }
+
+  state.renderQueued = true;
+  window.requestAnimationFrame((timestamp) => {
+    state.renderQueued = false;
+
+    const frameInterval =
+      state.renderFrameRate > 0 ? 1000 / state.renderFrameRate : 0;
+    if (
+      frameInterval &&
+      state.lastRenderTimestamp &&
+      timestamp - state.lastRenderTimestamp < frameInterval
+    ) {
+      scheduleRender();
+      return;
+    }
+
+    renderNow(timestamp);
+  });
+}
+
+function stopZoomEasing() {
+  state.zoomAnimationToken += 1;
+  state.zoomAnimationFrame = 0;
+  state.zoomAnimationLastTimestamp = 0;
+  state.zoomTarget = state.zoom;
+}
+
+function setCameraForZoomAnchor() {
+  state.cameraX =
+    state.zoomAnchorWorldX -
+    (state.zoomAnchorScreenX - state.width / 2) / state.zoom;
+  state.cameraY =
+    state.zoomAnchorWorldY -
+    (state.zoomAnchorScreenY - state.height / 2) / state.zoom;
+}
+
+function advanceZoomEasing(timestamp, token) {
+  if (token !== state.zoomAnimationToken) {
+    return;
+  }
+
+  const previousTimestamp = state.zoomAnimationLastTimestamp || timestamp - 16;
+  const deltaSeconds = Math.min(
+    Math.max((timestamp - previousTimestamp) / 1000, 0),
+    0.05,
+  );
+  const blend = 1 - Math.exp(-ZOOM_EASING_SPEED * deltaSeconds);
+  state.zoom += (state.zoomTarget - state.zoom) * blend;
+  state.zoomAnimationLastTimestamp = timestamp;
+  setCameraForZoomAnchor();
+  render();
+
+  if (Math.abs(state.zoomTarget - state.zoom) <= 0.01) {
+    state.zoom = state.zoomTarget;
+    setCameraForZoomAnchor();
+    state.zoomAnimationFrame = 0;
+    state.zoomAnimationLastTimestamp = 0;
+    render();
+    return;
+  }
+
+  state.zoomAnimationFrame = window.requestAnimationFrame((nextTimestamp) => {
+    advanceZoomEasing(nextTimestamp, token);
+  });
+}
+
+function queueZoom(pointerX, pointerY, factor) {
+  state.zoomAnchorWorldX = toWorldX(pointerX);
+  state.zoomAnchorWorldY = toWorldY(pointerY);
+  state.zoomAnchorScreenX = pointerX;
+  state.zoomAnchorScreenY = pointerY;
+  state.zoomTarget = clamp(state.zoomTarget * factor, MIN_ZOOM, MAX_ZOOM);
+
+  if (state.zoomAnimationFrame) {
+    return;
+  }
+
+  const token = state.zoomAnimationToken;
+  state.zoomAnimationLastTimestamp = 0;
+  state.zoomAnimationFrame = window.requestAnimationFrame((timestamp) => {
+    advanceZoomEasing(timestamp, token);
+  });
+}
+
+function resizeCanvas() {
+  const rect = mapRegion.getBoundingClientRect();
+  state.width = Math.max(1, Math.floor(rect.width));
+  state.height = Math.max(1, Math.floor(rect.height));
+  state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(state.width * state.dpr);
+  canvas.height = Math.floor(state.height * state.dpr);
+  fogCanvas.width = Math.floor(state.width * state.dpr);
+  fogCanvas.height = Math.floor(state.height * state.dpr);
+  noiseCanvas.width = Math.floor(state.width * state.dpr);
+  noiseCanvas.height = Math.floor(state.height * state.dpr);
+  context.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+  fogContext.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+  noiseContext.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+  render();
+}
+
+function setSeed(nextSeed) {
+  stopZoomEasing();
+  const cleanedSeed = nextSeed.trim() || "level-0-liminal";
+  state.seed = cleanedSeed;
+  state.seedHash = hashText(cleanedSeed);
+  state.chunkCache.clear();
+  state.regionCache.clear();
+  state.mazeCache.clear();
+  state.denseCache.clear();
+  clearStaticChunkLayerCache();
+  resetExploration();
+  resetNoise();
+  state.playerX = 0.5;
+  state.playerY = 0.5;
+  state.cameraX = 0.5;
+  state.cameraY = 0.5;
+  state.playerVelocityX = 0;
+  state.playerVelocityY = 0;
+  seedInput.value = cleanedSeed;
+  render();
+}
+
+function applyWorldSettings() {
+  const nextChunkSize = Number(chunkSizeSelect.value);
+  const nextProbabilityLevels = Object.fromEntries(
+    BIOME_TYPES.map((type) => [
+      type,
+      getBiomeLevel(biomeProbabilityInputs[type].value, 0, 4),
+    ]),
+  );
+  const nextSizeLevels = Object.fromEntries(
+    BIOME_TYPES.map((type) => [
+      type,
+      getBiomeLevel(biomeSizeInputs[type].value, 1, 5),
+    ]),
+  );
+  const nextBiomeWeights = normalizeBiomeWeights(nextProbabilityLevels);
+
+  if (![6, 12].includes(nextChunkSize) || !nextBiomeWeights) {
+    return;
+  }
+
+  state.biomeProbabilityLevels = nextProbabilityLevels;
+  stopZoomEasing();
+  state.biomeSizeLevels = nextSizeLevels;
+  state.biomeWeights = nextBiomeWeights;
+  setChunkSize(nextChunkSize);
+  state.chunkCache.clear();
+  state.regionCache.clear();
+  state.mazeCache.clear();
+  state.denseCache.clear();
+  clearStaticChunkLayerCache();
+  resetExploration();
+  resetNoise();
+  state.playerX = 0.5;
+  state.playerY = 0.5;
+  state.cameraX = 0.5;
+  state.cameraY = 0.5;
+  state.playerVelocityX = 0;
+  state.playerVelocityY = 0;
+  state.hover = null;
+  hoverReadout.hidden = true;
+  hoverZoneReadout.textContent = "--";
+
+  for (const type of BIOME_TYPES) {
+    biomeProbabilityInputs[type].value = nextProbabilityLevels[type];
+    biomeSizeInputs[type].value = nextSizeLevels[type];
+  }
+  updateBiomeSliderReadouts();
+  render();
+}
+
+function makeRandomSeed() {
+  const values = new Uint32Array(2);
+  window.crypto.getRandomValues(values);
+  return `level-0-${values[0].toString(36)}-${values[1].toString(36)}`;
+}
+
+function followPlayer() {
+  stopZoomEasing();
+  state.cameraX = state.playerX;
+  state.cameraY = state.playerY;
+  render();
+}
+
+function setPerspectiveMode(enabled) {
+  state.perspectiveMode = Boolean(enabled);
+  perspectiveToggle.checked = state.perspectiveMode;
+  state.visibilitySignature = "";
+  render();
+}
+
+function moveHorizontal(deltaX) {
+  const startX = state.playerX;
+  const requestedX = startX + deltaX;
+  const solidResolution = resolveSolidAxisMovement(
+    startX,
+    requestedX,
+    state.playerY,
+    "x",
+  );
+  state.playerX = solidResolution.value;
+
+  return (
+    solidResolution.blocked ||
+    Math.abs(state.playerX - requestedX) > 0.001
+  );
+}
+
+function moveVertical(deltaY) {
+  const startY = state.playerY;
+  const requestedY = startY + deltaY;
+  const solidResolution = resolveSolidAxisMovement(
+    startY,
+    requestedY,
+    state.playerX,
+    "y",
+  );
+  state.playerY = solidResolution.value;
+
+  return (
+    solidResolution.blocked ||
+    Math.abs(state.playerY - requestedY) > 0.001
+  );
+}
+
+function movePlayerBy(deltaX, deltaY) {
+  const previousX = state.playerX;
+  const previousY = state.playerY;
+  const steps = Math.max(
+    1,
+    Math.ceil(
+      Math.max(Math.abs(deltaX), Math.abs(deltaY)) / MAX_COLLISION_STEP,
+    ),
+  );
+  const stepX = deltaX / steps;
+  const stepY = deltaY / steps;
+  let blockedX = false;
+  let blockedY = false;
+
+  for (let index = 0; index < steps; index += 1) {
+    if (stepX !== 0) {
+      blockedX = moveHorizontal(stepX) || blockedX;
+    }
+    if (stepY !== 0) {
+      blockedY = moveVertical(stepY) || blockedY;
+    }
+  }
+
+  if (state.playerX !== previousX || state.playerY !== previousY) {
+    stopZoomEasing();
+    if (!state.dragging) {
+      state.cameraX += state.playerX - previousX;
+      state.cameraY += state.playerY - previousY;
+    }
+  }
+
+  return {
+    moved: state.playerX !== previousX || state.playerY !== previousY,
+    distance: Math.hypot(state.playerX - previousX, state.playerY - previousY),
+    blockedX,
+    blockedY,
+  };
+}
+
+function tryMove(direction) {
+  const deltas = {
+    north: [0, -PLAYER_STEP],
+    south: [0, PLAYER_STEP],
+    west: [-PLAYER_STEP, 0],
+    east: [PLAYER_STEP, 0],
+  };
+  const [deltaX, deltaY] = deltas[direction];
+  const profile = currentMovementProfile();
+  const movement = movePlayerBy(
+    deltaX * profile.speedMultiplier,
+    deltaY * profile.speedMultiplier,
+  );
+  recordMovementNoise(movement.distance, performance.now());
+
+  if (movement.moved) {
+    captureNoiseHighlight();
+    beginNoiseRetraction(performance.now());
+  }
+
+  render();
+}
+
+function approachValue(current, target, maximumDelta) {
+  if (current < target) {
+    return Math.min(target, current + maximumDelta);
+  }
+
+  return Math.max(target, current - maximumDelta);
+}
+
+function movementInput() {
+  let horizontal = 0;
+  let vertical = 0;
+
+  if (state.movingDirections.has("west")) horizontal -= 1;
+  if (state.movingDirections.has("east")) horizontal += 1;
+  if (state.movingDirections.has("north")) vertical -= 1;
+  if (state.movingDirections.has("south")) vertical += 1;
+
+  if (horizontal !== 0 && vertical !== 0) {
+    horizontal *= Math.SQRT1_2;
+    vertical *= Math.SQRT1_2;
+  }
+
+  return { horizontal, vertical };
+}
+
+function advanceMovement(timestamp) {
+  const previousTimestamp = state.movementLastTimestamp || timestamp;
+  const deltaSeconds = Math.min((timestamp - previousTimestamp) / 1000, 0.05);
+  state.movementLastTimestamp = timestamp;
+  const input = movementInput();
+  const profile = currentMovementProfile();
+  const targetVelocityX =
+    input.horizontal * PLAYER_MAX_SPEED * profile.speedMultiplier;
+  const targetVelocityY =
+    input.vertical * PLAYER_MAX_SPEED * profile.speedMultiplier;
+  const accelerationX =
+    targetVelocityX === 0 ? PLAYER_DECELERATION : PLAYER_ACCELERATION;
+  const accelerationY =
+    targetVelocityY === 0 ? PLAYER_DECELERATION : PLAYER_ACCELERATION;
+
+  state.playerVelocityX = approachValue(
+    state.playerVelocityX,
+    targetVelocityX,
+    accelerationX * deltaSeconds,
+  );
+  state.playerVelocityY = approachValue(
+    state.playerVelocityY,
+    targetVelocityY,
+    accelerationY * deltaSeconds,
+  );
+
+  const movement = movePlayerBy(
+    state.playerVelocityX * deltaSeconds,
+    state.playerVelocityY * deltaSeconds,
+  );
+  if (movement.blockedX) {
+    state.playerVelocityX = 0;
+  }
+  if (movement.blockedY) {
+    state.playerVelocityY = 0;
+  }
+  recordMovementNoise(movement.distance, timestamp);
+
+  if (movement.moved || input.horizontal !== 0 || input.vertical !== 0) {
+    render();
+  }
+
+  const stillMoving =
+    state.movingDirections.size > 0 ||
+    Math.abs(state.playerVelocityX) > 0.001 ||
+    Math.abs(state.playerVelocityY) > 0.001;
+
+  if (stillMoving) {
+    state.movementFrame = window.requestAnimationFrame(advanceMovement);
+    return;
+  }
+
+  state.playerVelocityX = 0;
+  state.playerVelocityY = 0;
+  state.movementFrame = 0;
+  state.movementLastTimestamp = 0;
+  beginNoiseRetraction(timestamp);
+  render();
+}
+
+function startMovement(direction) {
+  state.movingDirections.add(direction);
+  getAudioContext();
+
+  if (!state.movementFrame) {
+    state.movementLastTimestamp = 0;
+    state.movementFrame = window.requestAnimationFrame(advanceMovement);
+  }
+}
+
+function stopMovement(direction) {
+  state.movingDirections.delete(direction);
+}
+
+function stopAllMovement() {
+  state.movingDirections.clear();
+  state.playerVelocityX = 0;
+  state.playerVelocityY = 0;
+  state.crouching = false;
+  state.sprinting = false;
+  state.movementNoiseDistance = 0;
+  beginNoiseRetraction(performance.now());
+  render();
+}
+
+function updateHover(event) {
+  const rect = canvas.getBoundingClientRect();
+  const screenX = event.clientX - rect.left;
+  const screenY = event.clientY - rect.top;
+  const worldX = Math.floor(toWorldX(screenX));
+  const worldY = Math.floor(toWorldY(screenY));
+
+  if (
+    !state.perspectiveMode &&
+    !state.visibleTiles.has(visibilityTileKey(worldX, worldY)) &&
+    !state.exploredTiles.has(visibilityTileKey(worldX, worldY))
+  ) {
+    state.hover = null;
+    hoverZoneReadout.textContent = "--";
+    hoverReadout.hidden = true;
+    return;
+  }
+
+  const profile = getRegionProfileForChunk(
+    worldToChunk(worldX),
+    worldToChunk(worldY),
+  );
+  const labelX = clamp(screenX + 15, 8, state.width - 170);
+  const labelY = clamp(screenY + 15, 8, state.height - 52);
+
+  state.hover = { x: worldX, y: worldY, profile };
+  hoverZoneReadout.textContent = formatZone(profile);
+  hoverZoneLabel.textContent = formatZone(profile);
+  hoverCoordinateLabel.textContent = `X ${formatSignedCoordinate(worldX)} / Y ${formatSignedCoordinate(worldY)}`;
+  hoverReadout.style.left = `${labelX}px`;
+  hoverReadout.style.top = `${labelY}px`;
+  hoverReadout.hidden = false;
+}
+
+seedForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  setSeed(seedInput.value);
+});
+
+worldSettingsForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  applyWorldSettings();
+});
+
+languageSelect.addEventListener("change", () => {
+  applyLanguage(languageSelect.value);
+});
+
+renderRateSelect.addEventListener("change", applyRenderRate);
+customFrameRateInput.addEventListener("change", applyRenderRate);
+audioToggle.addEventListener("change", applyAudioSettings);
+audioVolumeInput.addEventListener("input", applyAudioSettings);
+
+perspectiveToggle.addEventListener("change", () => {
+  setPerspectiveMode(perspectiveToggle.checked);
+});
+
+for (const type of BIOME_TYPES) {
+  biomeProbabilityInputs[type].addEventListener("input", updateBiomeSliderReadouts);
+  biomeSizeInputs[type].addEventListener("input", updateBiomeSliderReadouts);
+}
+
+sidebarTabs.forEach((tab) => {
+  tab.addEventListener("click", () => {
+    setSidebarView(tab.dataset.sidebarTab);
+  });
+});
+
+randomSeedButton.addEventListener("click", () => {
+  setSeed(makeRandomSeed());
+});
+
+followButton.addEventListener("click", followPlayer);
+
+moveButtons.forEach((button) => {
+  const direction = button.dataset.move;
+
+  button.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    startMovement(direction);
+    button.setPointerCapture(event.pointerId);
+  });
+
+  function releaseButtonMovement(event) {
+    stopMovement(direction);
+    if (button.hasPointerCapture(event.pointerId)) {
+      button.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  button.addEventListener("pointerup", releaseButtonMovement);
+  button.addEventListener("pointercancel", releaseButtonMovement);
+  button.addEventListener("lostpointercapture", () => {
+    stopMovement(direction);
+  });
+  button.addEventListener("click", (event) => {
+    if (event.detail === 0) {
+      tryMove(direction);
+    }
+  });
+});
+
+canvas.addEventListener("pointerdown", (event) => {
+  if (event.pointerType === "mouse" && event.button !== 2) {
+    return;
+  }
+
+  event.preventDefault();
+  stopZoomEasing();
+  state.dragging = true;
+  state.dragPointerId = event.pointerId;
+  state.dragStartX = event.clientX;
+  state.dragStartY = event.clientY;
+  state.dragCameraX = state.cameraX;
+  state.dragCameraY = state.cameraY;
+  canvas.classList.add("dragging");
+  canvas.setPointerCapture(event.pointerId);
+});
+
+canvas.addEventListener("pointermove", (event) => {
+  if (state.dragging && event.pointerId === state.dragPointerId) {
+    const deltaX = event.clientX - state.dragStartX;
+    const deltaY = event.clientY - state.dragStartY;
+    state.cameraX = state.dragCameraX - deltaX / state.zoom;
+    state.cameraY = state.dragCameraY - deltaY / state.zoom;
+    scheduleRender();
+  }
+
+  updateHover(event);
+});
+
+function stopDragging(event) {
+  if (!state.dragging || event.pointerId !== state.dragPointerId) {
+    return;
+  }
+
+  state.dragging = false;
+  state.dragPointerId = null;
+  canvas.classList.remove("dragging");
+
+  if (canvas.hasPointerCapture(event.pointerId)) {
+    canvas.releasePointerCapture(event.pointerId);
+  }
+
+  state.cameraX = state.playerX;
+  state.cameraY = state.playerY;
+  render();
+}
+
+canvas.addEventListener("pointerup", stopDragging);
+canvas.addEventListener("pointercancel", stopDragging);
+canvas.addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+});
+canvas.addEventListener("auxclick", (event) => {
+  if (event.button === 2) {
+    event.preventDefault();
+  }
+});
+canvas.addEventListener("pointerleave", () => {
+  state.hover = null;
+  hoverZoneReadout.textContent = "--";
+  hoverReadout.hidden = true;
+});
+
+canvas.addEventListener(
+  "wheel",
+  (event) => {
+    event.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const pointerX = event.clientX - rect.left;
+    const pointerY = event.clientY - rect.top;
+    const factor = event.deltaY > 0 ? 0.86 : 1.16;
+    queueZoom(pointerX, pointerY, factor);
+  },
+  { passive: false },
+);
+
+function directionFromKey(key) {
+  const moves = {
+    ArrowUp: "north",
+    w: "north",
+    W: "north",
+    ArrowDown: "south",
+    s: "south",
+    S: "south",
+    ArrowLeft: "west",
+    a: "west",
+    A: "west",
+    ArrowRight: "east",
+    d: "east",
+    D: "east",
+  };
+
+  return moves[key];
+}
+
+window.addEventListener("keydown", (event) => {
+  const target = event.target;
+  if (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLButtonElement ||
+    target instanceof HTMLSelectElement
+  ) {
+    return;
+  }
+
+  if (event.key === "Control") {
+    event.preventDefault();
+    state.crouching = true;
+    render();
+    return;
+  }
+
+  if (event.key === "Shift") {
+    event.preventDefault();
+    state.sprinting = true;
+    render();
+    return;
+  }
+
+  const direction = directionFromKey(event.key);
+
+  if (direction) {
+    event.preventDefault();
+    startMovement(direction);
+  }
+});
+
+window.addEventListener("keyup", (event) => {
+  if (event.key === "Control") {
+    event.preventDefault();
+    state.crouching = false;
+    render();
+    return;
+  }
+
+  if (event.key === "Shift") {
+    event.preventDefault();
+    state.sprinting = false;
+    render();
+    return;
+  }
+
+  const direction = directionFromKey(event.key);
+
+  if (direction) {
+    event.preventDefault();
+    stopMovement(direction);
+  }
+});
+
+window.addEventListener("blur", stopAllMovement);
+
+new ResizeObserver(resizeCanvas).observe(mapRegion);
+applyLanguage(state.language);
+setSeed(state.seed);

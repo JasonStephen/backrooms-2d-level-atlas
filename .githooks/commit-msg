@@ -1,0 +1,29 @@
+#!/bin/sh
+
+message_file="$1"
+subject=$(sed -n '1p' "$message_file" | tr -d '\r')
+
+if ! printf '%s' "$subject" | grep -Eq '^[0-9]{6}-[0-9]{2}$'; then
+  echo "提交信息必须是 YYMMDD-XX，例如 260718-01。" >&2
+  exit 1
+fi
+
+prefix=${subject%-*}
+sequence=${subject#*-}
+latest=$(git log --format=%s --grep="^${prefix}-[0-9][0-9]$" |
+  grep -E "^${prefix}-[0-9]{2}$" |
+  sort |
+  tail -n 1)
+
+if [ -z "$latest" ]; then
+  expected="01"
+else
+  latest_sequence=${latest#*-}
+  latest_number=$(printf '%d' "0x${latest_sequence}")
+  expected=$(printf '%02d' $((latest_number + 1)))
+fi
+
+if [ "$sequence" != "$expected" ]; then
+  echo "编号应为 ${prefix}-${expected}，不是 ${subject}。" >&2
+  exit 1
+fi
