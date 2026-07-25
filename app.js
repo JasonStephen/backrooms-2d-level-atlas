@@ -84,7 +84,7 @@ const SOUND_MIN_ENERGY = 0.035;
 const SOUND_MAX_BOUNCES = 1;
 const SOUND_MAX_SEGMENTS = SOUND_RAY_COUNT * (SOUND_MAX_BOUNCES + 2);
 const SOUND_EVENT_LIFETIME = 1250;
-const SOUND_MAX_EVENTS = 3;
+const SOUND_MAX_EVENTS = 12;
 const NOISE_HIGHLIGHT_MIN_SPEED = 0.025;
 const NOISE_RETRACTION_DURATION = 280;
 const MAX_CACHED_CHUNKS = 360;
@@ -93,6 +93,38 @@ const MAX_CACHED_MAZES = 32;
 const MAX_CACHED_DENSE_PLANS = 32;
 const MAX_CACHED_STATIC_LAYERS = 72;
 const MAX_CACHED_STATIC_LAYER_PIXELS = 12_000_000;
+const ENTITY_RADIUS = 0.2;
+const ENTITY_VISION_RADIUS = 4.5;
+const ENTITY_VISION_HALF_ANGLE = Math.PI / 6;
+const ENTITY_VISION_RAY_COUNT = 33;
+const ENTITY_DIRECT_CHASE_HEARING_THRESHOLD = 0.1;
+const ENTITY_PERCEPTION_INTERVAL = 110;
+const ENTITY_PATH_INTERVAL = 260;
+const ENTITY_MAX_PATH_DISTANCE = 18;
+const ENTITY_CAPTURE_DISTANCE = 0.42;
+const ENTITY_CHASE_MEMORY = 1300;
+const ENTITY_SEARCH_DURATION = 8000;
+const ENTITY_SPEEDS = {
+  roam: 1.45,
+  investigate: 1.9,
+  search: 1.65,
+  chase: 3.9,
+};
+const ENEMY_SPAWN_ATTEMPTS = {
+  none: 0,
+  few: 1,
+  medium: 2,
+  many: 6,
+};
+const ENEMY_MIN_SPAWN_CHUNK_DISTANCE = {
+  none: Infinity,
+  few: 5,
+  medium: 4,
+  many: 1,
+};
+const ENTITY_SPAWN_CHUNK_RADIUS = 2;
+const ENTITY_SAFE_CHUNK_RADIUS = 1;
+const MAX_ACTIVE_ENTITIES = 24;
 
 const ZONE_LABELS = {
   office: { en: "OFFICE GRID", zh: "办公室网格" },
@@ -135,6 +167,15 @@ const I18N = {
     soundOn: "ON",
     soundOff: "OFF",
     soundVolume: "SOUND VOLUME",
+    enemyDensity: "ENEMY DIFFICULTY",
+    enemyNone: "NONE",
+    enemyFew: "FEW",
+    enemyMedium: "MEDIUM",
+    enemyMany: "MANY",
+    failureKicker: "CONNECTION LOST",
+    failureTitle: "YOU FAILED",
+    failureMessage: "The entity found you.",
+    restart: "RESTART",
     noiseTiles: "tiles",
     wallHits: "wall hits",
     echoes: "echoes",
@@ -198,6 +239,15 @@ const I18N = {
     soundOn: "开启",
     soundOff: "关闭",
     soundVolume: "音量",
+    enemyDensity: "敌人难度",
+    enemyNone: "无",
+    enemyFew: "少",
+    enemyMedium: "中",
+    enemyMany: "多",
+    failureKicker: "连接已中断",
+    failureTitle: "你已失败",
+    failureMessage: "实体已经找到你了。",
+    restart: "重新开始",
     noiseTiles: "格",
     wallHits: "次墙体",
     echoes: "次反射",
@@ -278,6 +328,9 @@ const audioToggle = document.querySelector("#audioToggle");
 const audioToggleReadout = document.querySelector("#audioToggleValue");
 const audioVolumeInput = document.querySelector("#audioVolumeInput");
 const audioVolumeReadout = document.querySelector("#audioVolumeValue");
+const enemyDensitySelect = document.querySelector("#enemyDensitySelect");
+const failureOverlay = document.querySelector("#failureOverlay");
+const failureRestartButton = document.querySelector("#failureRestartButton");
 const chunkSizeSelect = document.querySelector("#chunkSizeSelect");
 const biomeProbabilityInputs = Object.fromEntries(
   BIOME_TYPES.map((type) => [
@@ -344,6 +397,7 @@ const state = {
   movementNoiseDistance: 0,
   noiseLastEvent: null,
   noiseEvents: [],
+  noiseSequence: 0,
   noiseField: null,
   noiseFieldSignature: "",
   noiseDisplayField: null,
@@ -374,6 +428,13 @@ const state = {
   renderTileWidth: 0,
   renderTileHeight: 0,
   renderDurationMs: 0,
+  enemyDensity: enemyDensitySelect.value,
+  entities: [],
+  entityFrame: 0,
+  entityLastTimestamp: 0,
+  entitySpawnSequence: 0,
+  activeEntityChunks: new Map(),
+  playerCaught: false,
 };
 
 function hashText(value) {
@@ -686,6 +747,7 @@ function applyLanguage(nextLanguage) {
   customFrameRateInput.setAttribute("aria-label", t("customFrameRate"));
   audioToggle.setAttribute("aria-label", t("sound"));
   audioVolumeInput.setAttribute("aria-label", t("soundVolume"));
+  failureRestartButton.setAttribute("aria-label", t("restart"));
   updateBiomeSliderReadouts();
   updateRenderRateControls();
   updateAudioControls();
@@ -2331,10 +2393,12 @@ function playFootstepSound(profile, event) {
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume), now + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
-    oscillator.type = "triangle";
-    oscillator.frequency.setValueAtTime(profile.tone, now);
+    const isEntityFootstep = event.source === "entity";
+    const tone = isEntityFootstep ? profile.tone * 0.64 : profile.tone;
+    oscillator.type = isEntityFootstep ? "sawtooth" : "triangle";
+    oscillator.frequency.setValueAtTime(tone, now);
     oscillator.frequency.exponentialRampToValueAtTime(
-      Math.max(45, profile.tone * 0.58),
+      Math.max(38, tone * (isEntityFootstep ? 0.42 : 0.58)),
       now + 0.1,
     );
     oscillator.connect(gain);
@@ -2352,8 +2416,8 @@ function playFootstepSound(profile, event) {
         echoStart + 0.008,
       );
       echoGain.gain.exponentialRampToValueAtTime(0.0001, echoStart + 0.08);
-      echoOscillator.type = "sine";
-      echoOscillator.frequency.setValueAtTime(profile.tone * 0.5, echoStart);
+      echoOscillator.type = isEntityFootstep ? "triangle" : "sine";
+      echoOscillator.frequency.setValueAtTime(tone * 0.5, echoStart);
       echoOscillator.connect(echoGain);
       echoGain.connect(audioContext.destination);
       echoOscillator.start(echoStart);
@@ -2364,13 +2428,25 @@ function playFootstepSound(profile, event) {
   }
 }
 
-function emitMovementNoise(timestamp = performance.now(), profile = currentMovementProfile()) {
+function emitNoiseAt(
+  originX,
+  originY,
+  timestamp,
+  profile,
+  source,
+  sourceId = null,
+) {
   const propagation = buildNoisePropagation(
-    state.playerX,
-    state.playerY,
+    originX,
+    originY,
     profile,
   );
   const event = {
+    id: ++state.noiseSequence,
+    source,
+    sourceId,
+    originX,
+    originY,
     timestamp,
     mode: profile.mode,
     intensity: profile.noise,
@@ -2378,13 +2454,26 @@ function emitMovementNoise(timestamp = performance.now(), profile = currentMovem
     ...propagation,
   };
 
-  state.noiseLastEvent = event;
+  if (source === "player") {
+    state.noiseLastEvent = event;
+  }
   state.noiseEvents.push(event);
   if (state.noiseEvents.length > SOUND_MAX_EVENTS) {
     state.noiseEvents.splice(0, state.noiseEvents.length - SOUND_MAX_EVENTS);
   }
   playFootstepSound(profile, event);
   return event;
+}
+
+function emitMovementNoise(timestamp = performance.now(), profile = currentMovementProfile()) {
+  return emitNoiseAt(
+    state.playerX,
+    state.playerY,
+    timestamp,
+    profile,
+    "player",
+    "player",
+  );
 }
 
 function recordMovementNoise(distance, timestamp) {
@@ -2398,6 +2487,28 @@ function recordMovementNoise(distance, timestamp) {
   while (state.movementNoiseDistance >= profile.stepDistance) {
     state.movementNoiseDistance -= profile.stepDistance;
     emitMovementNoise(timestamp, profile);
+  }
+}
+
+function entityMovementProfile(entity) {
+  if (entity.state === "chase") {
+    return { mode: "sprint", ...MOVEMENT_PROFILES.sprint };
+  }
+
+  return { mode: "walk", ...MOVEMENT_PROFILES.walk };
+}
+
+function recordEntityMovementNoise(entity, distance, timestamp) {
+  if (distance <= 0) {
+    return;
+  }
+
+  const profile = entityMovementProfile(entity);
+  entity.movementNoiseDistance = (entity.movementNoiseDistance ?? 0) + distance;
+
+  while (entity.movementNoiseDistance >= profile.stepDistance) {
+    entity.movementNoiseDistance -= profile.stepDistance;
+    emitNoiseAt(entity.x, entity.y, timestamp, profile, "entity", entity.id);
   }
 }
 
@@ -2632,9 +2743,15 @@ function nearestVisionObstacleDistance(
   return pillarDistance ?? maximumDistance;
 }
 
-function hasLineOfSight(targetX, targetY, obstacles) {
-  const deltaX = targetX - state.playerX;
-  const deltaY = targetY - state.playerY;
+function hasLineOfSightBetween(
+  originX,
+  originY,
+  targetX,
+  targetY,
+  obstacles,
+) {
+  const deltaX = targetX - originX;
+  const deltaY = targetY - originY;
   const distance = Math.hypot(deltaX, deltaY);
 
   if (distance <= 1e-9) {
@@ -2642,8 +2759,8 @@ function hasLineOfSight(targetX, targetY, obstacles) {
   }
 
   const obstacleDistance = nearestVisionObstacleDistance(
-    state.playerX,
-    state.playerY,
+    originX,
+    originY,
     deltaX / distance,
     deltaY / distance,
     distance,
@@ -2651,6 +2768,16 @@ function hasLineOfSight(targetX, targetY, obstacles) {
   );
 
   return obstacleDistance >= distance - VISION_SURFACE_OFFSET;
+}
+
+function hasLineOfSight(targetX, targetY, obstacles) {
+  return hasLineOfSightBetween(
+    state.playerX,
+    state.playerY,
+    targetX,
+    targetY,
+    obstacles,
+  );
 }
 
 function traceVisionRay(angle, obstacles) {
@@ -3333,55 +3460,57 @@ function isPillarVertex(x, y) {
 }
 
 function circleTouchesRectangle(
-  playerX,
-  playerY,
+  centerX,
+  centerY,
   left,
   top,
   right,
   bottom,
+  radius = PLAYER_RADIUS,
 ) {
   const nearestX = clamp(
-    playerX,
+    centerX,
     left,
     right,
   );
   const nearestY = clamp(
-    playerY,
+    centerY,
     top,
     bottom,
   );
-  const distanceX = playerX - nearestX;
-  const distanceY = playerY - nearestY;
+  const distanceX = centerX - nearestX;
+  const distanceY = centerY - nearestY;
 
   return (
     distanceX * distanceX + distanceY * distanceY <=
-    PLAYER_RADIUS * PLAYER_RADIUS
+    radius * radius
   );
 }
 
-function circleTouchesPillar(playerX, playerY, pillarX, pillarY) {
+function circleTouchesPillar(centerX, centerY, pillarX, pillarY, radius = PLAYER_RADIUS) {
   return circleTouchesRectangle(
-    playerX,
-    playerY,
+    centerX,
+    centerY,
     pillarX - PILLAR_HALF_SIZE,
     pillarY - PILLAR_HALF_SIZE,
     pillarX + PILLAR_HALF_SIZE,
     pillarY + PILLAR_HALF_SIZE,
+    radius,
   );
 }
 
-function touchesPillar(playerX, playerY) {
-  const reach = PILLAR_HALF_SIZE + PLAYER_RADIUS;
-  const minX = Math.floor(playerX - reach);
-  const maxX = Math.ceil(playerX + reach);
-  const minY = Math.floor(playerY - reach);
-  const maxY = Math.ceil(playerY + reach);
+function touchesPillar(centerX, centerY, radius = PLAYER_RADIUS) {
+  const reach = PILLAR_HALF_SIZE + radius;
+  const minX = Math.floor(centerX - reach);
+  const maxX = Math.ceil(centerX + reach);
+  const minY = Math.floor(centerY - reach);
+  const maxY = Math.ceil(centerY + reach);
 
   for (let y = minY; y <= maxY; y += 1) {
     for (let x = minX; x <= maxX; x += 1) {
       if (
         isPillarVertex(x, y) &&
-        circleTouchesPillar(playerX, playerY, x, y)
+        circleTouchesPillar(centerX, centerY, x, y, radius)
       ) {
         return true;
       }
@@ -3391,24 +3520,25 @@ function touchesPillar(playerX, playerY) {
   return false;
 }
 
-function touchesWall(playerX, playerY) {
-  const reach = PLAYER_RADIUS + WALL_HALF_THICKNESS;
-  const minX = Math.floor(playerX - reach);
-  const maxX = Math.ceil(playerX + reach);
-  const minY = Math.floor(playerY - reach);
-  const maxY = Math.ceil(playerY + reach);
+function touchesWall(centerX, centerY, radius = PLAYER_RADIUS) {
+  const reach = radius + WALL_HALF_THICKNESS;
+  const minX = Math.floor(centerX - reach);
+  const maxX = Math.ceil(centerX + reach);
+  const minY = Math.floor(centerY - reach);
+  const maxY = Math.ceil(centerY + reach);
 
   for (let y = minY; y <= maxY; y += 1) {
     for (let x = minX; x <= maxX; x += 1) {
       if (
         hasVerticalWall(x, y) &&
         circleTouchesRectangle(
-          playerX,
-          playerY,
+          centerX,
+          centerY,
           x - WALL_HALF_THICKNESS,
           y - WALL_HALF_THICKNESS,
           x + WALL_HALF_THICKNESS,
           y + 1 + WALL_HALF_THICKNESS,
+          radius,
         )
       ) {
         return true;
@@ -3417,12 +3547,13 @@ function touchesWall(playerX, playerY) {
       if (
         hasHorizontalWall(x, y) &&
         circleTouchesRectangle(
-          playerX,
-          playerY,
+          centerX,
+          centerY,
           x - WALL_HALF_THICKNESS,
           y - WALL_HALF_THICKNESS,
           x + 1 + WALL_HALF_THICKNESS,
           y + WALL_HALF_THICKNESS,
+          radius,
         )
       ) {
         return true;
@@ -3433,15 +3564,18 @@ function touchesWall(playerX, playerY) {
   return false;
 }
 
-function touchesSolid(playerX, playerY) {
-  return touchesWall(playerX, playerY) || touchesPillar(playerX, playerY);
+function touchesSolid(centerX, centerY, radius = PLAYER_RADIUS) {
+  return (
+    touchesWall(centerX, centerY, radius) ||
+    touchesPillar(centerX, centerY, radius)
+  );
 }
 
-function resolveSolidAxisMovement(start, target, fixed, axis) {
+function resolveSolidAxisMovement(start, target, fixed, axis, radius = PLAYER_RADIUS) {
   const intersects = (value) =>
     axis === "x"
-      ? touchesSolid(value, fixed)
-      : touchesSolid(fixed, value);
+      ? touchesSolid(value, fixed, radius)
+      : touchesSolid(fixed, value, radius);
 
   if (!intersects(target)) {
     return { value: target, blocked: false };
@@ -3498,6 +3632,83 @@ function drawWallsAndColumns(bounds) {
 
   state.renderWallCount = wallCount;
   state.renderFreePillarCount = freePillarCount;
+}
+
+function drawEntityVision(entity) {
+  const rays = entity.vision?.rays ?? [];
+  if (rays.length < 2) {
+    return;
+  }
+
+  const centerX = toScreenX(entity.x);
+  const centerY = toScreenY(entity.y);
+  const endPoint = (ray) => ({
+    x: toScreenX(entity.x + Math.cos(ray.angle) * ray.distance),
+    y: toScreenY(entity.y + Math.sin(ray.angle) * ray.distance),
+  });
+
+  context.save();
+  context.beginPath();
+  context.moveTo(centerX, centerY);
+  for (const ray of rays) {
+    const point = endPoint(ray);
+    context.lineTo(point.x, point.y);
+  }
+  context.closePath();
+  context.fillStyle =
+    entity.state === "chase"
+      ? "rgba(238, 48, 38, 0.18)"
+      : "rgba(213, 47, 38, 0.12)";
+  context.fill();
+  context.strokeStyle =
+    entity.state === "chase"
+      ? "rgba(255, 129, 91, 0.62)"
+      : "rgba(255, 100, 80, 0.38)";
+  context.lineWidth = Math.max(1, state.zoom * 0.045);
+  context.beginPath();
+  context.moveTo(centerX, centerY);
+  const firstPoint = endPoint(rays[0]);
+  const lastPoint = endPoint(rays.at(-1));
+  context.lineTo(firstPoint.x, firstPoint.y);
+  context.moveTo(centerX, centerY);
+  context.lineTo(lastPoint.x, lastPoint.y);
+  context.stroke();
+  context.restore();
+}
+
+function drawEntity(entity) {
+  if (!isEntityVisibleToPlayer(entity)) {
+    return;
+  }
+
+  const x = toScreenX(entity.x);
+  const y = toScreenY(entity.y);
+  const radius = clamp(state.zoom * entity.radius, 5, 14);
+  const facingX = Math.cos(entity.facing) * radius * 0.34;
+  const facingY = Math.sin(entity.facing) * radius * 0.34;
+
+  context.fillStyle = "rgba(46, 11, 10, 0.42)";
+  context.beginPath();
+  context.arc(x + 2, y + 3, radius + 2, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = entity.state === "chase" ? "#f03a31" : "#c8322d";
+  context.beginPath();
+  context.arc(x, y, radius, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = "#ffb1a0";
+  context.beginPath();
+  context.arc(x + facingX, y + facingY, Math.max(1.5, radius * 0.24), 0, Math.PI * 2);
+  context.fill();
+}
+
+function drawEntityVisions() {
+  for (const entity of state.entities) {
+    if (entity.state !== "caught" && isEntityVisibleToPlayer(entity)) {
+      drawEntityVision(entity);
+    }
+  }
 }
 
 function drawPlayer() {
@@ -3601,8 +3812,14 @@ function renderNow(timestamp) {
   if (!drewCachedStaticLayers) {
     drawLights(bounds);
   }
+  drawEntityVisions();
   drawWallsAndColumns(bounds);
   drawFogOfWar(bounds);
+  for (const entity of state.entities) {
+    if (entity.state !== "caught") {
+      drawEntity(entity);
+    }
+  }
   drawPlayer();
   drawNoisePropagation(timestamp);
   state.renderDurationMs = performance.now() - renderStarted;
@@ -3730,6 +3947,8 @@ function setSeed(nextSeed) {
   clearStaticChunkLayerCache();
   resetExploration();
   resetNoise();
+  resetEntity();
+  hideFailureScreen();
   state.playerX = 0.5;
   state.playerY = 0.5;
   state.cameraX = 0.5;
@@ -3742,6 +3961,7 @@ function setSeed(nextSeed) {
 
 function applyWorldSettings() {
   const nextChunkSize = Number(chunkSizeSelect.value);
+  const nextEnemyDensity = enemyDensitySelect.value;
   const nextProbabilityLevels = Object.fromEntries(
     BIOME_TYPES.map((type) => [
       type,
@@ -3756,11 +3976,16 @@ function applyWorldSettings() {
   );
   const nextBiomeWeights = normalizeBiomeWeights(nextProbabilityLevels);
 
-  if (![6, 12].includes(nextChunkSize) || !nextBiomeWeights) {
+  if (
+    ![6, 12].includes(nextChunkSize) ||
+    !nextBiomeWeights ||
+    !(nextEnemyDensity in ENEMY_SPAWN_ATTEMPTS)
+  ) {
     return;
   }
 
   state.biomeProbabilityLevels = nextProbabilityLevels;
+  state.enemyDensity = nextEnemyDensity;
   stopZoomEasing();
   state.biomeSizeLevels = nextSizeLevels;
   state.biomeWeights = nextBiomeWeights;
@@ -3772,6 +3997,8 @@ function applyWorldSettings() {
   clearStaticChunkLayerCache();
   resetExploration();
   resetNoise();
+  resetEntity();
+  hideFailureScreen();
   state.playerX = 0.5;
   state.playerY = 0.5;
   state.cameraX = 0.5;
@@ -3883,7 +4110,680 @@ function movePlayerBy(deltaX, deltaY) {
   };
 }
 
+function moveEntityBy(entity, deltaX, deltaY) {
+  const previousX = entity.x;
+  const previousY = entity.y;
+  const steps = Math.max(
+    1,
+    Math.ceil(
+      Math.max(Math.abs(deltaX), Math.abs(deltaY)) / MAX_COLLISION_STEP,
+    ),
+  );
+  const stepX = deltaX / steps;
+  const stepY = deltaY / steps;
+  let blockedX = false;
+  let blockedY = false;
+
+  for (let index = 0; index < steps; index += 1) {
+    if (stepX !== 0) {
+      const resolved = resolveSolidAxisMovement(
+        entity.x,
+        entity.x + stepX,
+        entity.y,
+        "x",
+        entity.radius,
+      );
+      entity.x = resolved.value;
+      blockedX = blockedX || resolved.blocked;
+    }
+
+    if (stepY !== 0) {
+      const resolved = resolveSolidAxisMovement(
+        entity.y,
+        entity.y + stepY,
+        entity.x,
+        "y",
+        entity.radius,
+      );
+      entity.y = resolved.value;
+      blockedY = blockedY || resolved.blocked;
+    }
+  }
+
+  const movedX = entity.x - previousX;
+  const movedY = entity.y - previousY;
+  if (Math.hypot(movedX, movedY) > 0.0001) {
+    entity.facing = Math.atan2(movedY, movedX);
+  }
+
+  return {
+    moved: Math.hypot(movedX, movedY) > 0.0001,
+    distance: Math.hypot(movedX, movedY),
+    blocked: blockedX || blockedY,
+  };
+}
+
+function entityTileKey(x, y) {
+  return `${x},${y}`;
+}
+
+function entityCanOccupyTile(x, y) {
+  return !touchesSolid(x + 0.5, y + 0.5, ENTITY_RADIUS);
+}
+
+function entityCanTraverse(fromX, fromY, toX, toY) {
+  if (!entityCanOccupyTile(toX, toY)) {
+    return false;
+  }
+
+  if (toX > fromX) {
+    return !hasVerticalWall(fromX + 1, fromY);
+  }
+  if (toX < fromX) {
+    return !hasVerticalWall(fromX, fromY);
+  }
+  if (toY > fromY) {
+    return !hasHorizontalWall(fromX, fromY + 1);
+  }
+  if (toY < fromY) {
+    return !hasHorizontalWall(fromX, fromY);
+  }
+
+  return false;
+}
+
+function findEntityPath(startX, startY, targetX, targetY) {
+  const start = { x: Math.floor(startX), y: Math.floor(startY) };
+  const target = { x: Math.floor(targetX), y: Math.floor(targetY) };
+  const startKey = entityTileKey(start.x, start.y);
+  const targetKey = entityTileKey(target.x, target.y);
+
+  if (!entityCanOccupyTile(target.x, target.y)) {
+    return [];
+  }
+
+  const frontier = [{ ...start, cost: 0, estimate: 0 }];
+  const costs = new Map([[startKey, 0]]);
+  const previous = new Map();
+  let closestKey = startKey;
+  let closestDistance = Math.abs(target.x - start.x) + Math.abs(target.y - start.y);
+  let expanded = 0;
+
+  while (frontier.length && expanded < 700) {
+    frontier.sort((first, second) => first.estimate - second.estimate);
+    const current = frontier.shift();
+    const currentKey = entityTileKey(current.x, current.y);
+    expanded += 1;
+
+    const distanceToTarget =
+      Math.abs(target.x - current.x) + Math.abs(target.y - current.y);
+    if (distanceToTarget < closestDistance) {
+      closestDistance = distanceToTarget;
+      closestKey = currentKey;
+    }
+    if (currentKey === targetKey) {
+      closestKey = targetKey;
+      break;
+    }
+
+    for (const [deltaX, deltaY] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const nextX = current.x + deltaX;
+      const nextY = current.y + deltaY;
+      const nextKey = entityTileKey(nextX, nextY);
+      const manhattanFromStart =
+        Math.abs(nextX - start.x) + Math.abs(nextY - start.y);
+
+      if (
+        manhattanFromStart > ENTITY_MAX_PATH_DISTANCE ||
+        !entityCanTraverse(current.x, current.y, nextX, nextY)
+      ) {
+        continue;
+      }
+
+      const nextCost = current.cost + 1;
+      if (nextCost >= (costs.get(nextKey) ?? Infinity)) {
+        continue;
+      }
+
+      costs.set(nextKey, nextCost);
+      previous.set(nextKey, currentKey);
+      frontier.push({
+        x: nextX,
+        y: nextY,
+        cost: nextCost,
+        estimate:
+          nextCost + Math.abs(target.x - nextX) + Math.abs(target.y - nextY),
+      });
+    }
+  }
+
+  const path = [];
+  let cursor = closestKey;
+  while (cursor && cursor !== startKey) {
+    const [x, y] = cursor.split(",").map(Number);
+    path.unshift({ x: x + 0.5, y: y + 0.5 });
+    cursor = previous.get(cursor);
+  }
+
+  return path;
+}
+
+function isEntityVisibleToPlayer(entity) {
+  return (
+    state.perspectiveMode ||
+    state.visibleTiles.has(
+      visibilityTileKey(Math.floor(entity.x), Math.floor(entity.y)),
+    )
+  );
+}
+
+function createEntityVisionRays(entity) {
+  const obstacles = collectObstaclesWithinRadius(
+    Math.floor(entity.x),
+    Math.floor(entity.y),
+    ENTITY_VISION_RADIUS,
+  );
+  const rays = [];
+
+  for (let index = 0; index < ENTITY_VISION_RAY_COUNT; index += 1) {
+    const progress = index / (ENTITY_VISION_RAY_COUNT - 1);
+    const angle =
+      entity.facing - ENTITY_VISION_HALF_ANGLE +
+      progress * ENTITY_VISION_HALF_ANGLE * 2;
+    const distance = Math.max(
+      0,
+      nearestVisionObstacleDistance(
+        entity.x,
+        entity.y,
+        Math.cos(angle),
+        Math.sin(angle),
+        ENTITY_VISION_RADIUS,
+        obstacles,
+      ) - VISION_SURFACE_OFFSET,
+    );
+    rays.push({ angle, distance });
+  }
+
+  return { obstacles, rays };
+}
+
+function entityCanSeePlayer(entity, vision) {
+  const deltaX = state.playerX - entity.x;
+  const deltaY = state.playerY - entity.y;
+  const distance = Math.hypot(deltaX, deltaY);
+  if (distance > ENTITY_VISION_RADIUS || distance < 0.0001) {
+    return distance < 0.0001;
+  }
+
+  const direction = Math.atan2(deltaY, deltaX);
+  const angleDifference = Math.atan2(
+    Math.sin(direction - entity.facing),
+    Math.cos(direction - entity.facing),
+  );
+  if (Math.abs(angleDifference) > ENTITY_VISION_HALF_ANGLE) {
+    return false;
+  }
+
+  return hasLineOfSightBetween(
+    entity.x,
+    entity.y,
+    state.playerX,
+    state.playerY,
+    vision.obstacles,
+  );
+}
+
+function entityNoiseAlertChance(energy) {
+  return Math.round(
+    clamp(energy / ENTITY_DIRECT_CHASE_HEARING_THRESHOLD, 0, 1) * 100,
+  ) / 100;
+}
+
+function entityAlertsFromNoise(entity, event, energy) {
+  if (energy >= ENTITY_DIRECT_CHASE_HEARING_THRESHOLD) {
+    return true;
+  }
+
+  const random = mulberry32(
+    hashText(`${state.seedHash}|entity-hearing|${entity.id ?? "entity"}|${event.id}`),
+  );
+  return random() < entityNoiseAlertChance(energy);
+}
+
+function entityHearsNoise(entity, timestamp) {
+  for (let index = state.noiseEvents.length - 1; index >= 0; index -= 1) {
+    const event = state.noiseEvents[index];
+    if (
+      event.source !== "player" ||
+      event.id === entity.lastHeardNoiseId ||
+      timestamp - event.timestamp >= SOUND_EVENT_LIFETIME
+    ) {
+      continue;
+    }
+
+    const distance = Math.hypot(entity.x - event.originX, entity.y - event.originY);
+    if (distance > event.range) {
+      continue;
+    }
+
+    const obstacles = collectObstaclesWithinRadius(
+      Math.floor(event.originX),
+      Math.floor(event.originY),
+      event.range,
+    );
+    const visible = hasLineOfSightBetween(
+      event.originX,
+      event.originY,
+      entity.x,
+      entity.y,
+      obstacles,
+    );
+    const energy =
+      event.intensity * Math.exp(-SOUND_DISTANCE_DECAY * distance) *
+      (visible ? 1 : SOUND_WALL_TRANSMISSION);
+
+    entity.lastHeardNoiseId = event.id;
+    if (!entityAlertsFromNoise(entity, event, energy)) {
+      continue;
+    }
+
+    return {
+      ...event,
+      energy,
+      directChase: energy >= ENTITY_DIRECT_CHASE_HEARING_THRESHOLD,
+    };
+  }
+
+  return null;
+}
+
+function setEntityState(entity, nextState, timestamp, targetX, targetY) {
+  entity.state = nextState;
+  entity.stateStartedAt = timestamp;
+  if (Number.isFinite(targetX) && Number.isFinite(targetY)) {
+    entity.targetX = targetX;
+    entity.targetY = targetY;
+  }
+  entity.path = [];
+  entity.pathIndex = 0;
+  entity.nextPathAt = 0;
+}
+
+function chooseEntityRoamTarget(entity) {
+  const random = mulberry32(
+    hashText(
+      `${state.seedHash}|entity-roam|${entity.id}|${entity.roamSequence++}`,
+    ),
+  );
+
+  for (let index = 0; index < 18; index += 1) {
+    const angle = random() * Math.PI * 2;
+    const distance = 2 + Math.floor(random() * 5);
+    const x = Math.floor(entity.x + Math.cos(angle) * distance);
+    const y = Math.floor(entity.y + Math.sin(angle) * distance);
+    if (entityCanOccupyTile(x, y)) {
+      return { x: x + 0.5, y: y + 0.5 };
+    }
+  }
+
+  return { x: entity.x, y: entity.y };
+}
+
+function updateEntityPath(entity, timestamp) {
+  if (timestamp < entity.nextPathAt) {
+    return;
+  }
+
+  entity.path = findEntityPath(
+    entity.x,
+    entity.y,
+    entity.targetX,
+    entity.targetY,
+  );
+  entity.pathIndex = 0;
+  entity.nextPathAt = timestamp + ENTITY_PATH_INTERVAL;
+}
+
+function moveEntityTowardTarget(entity, timestamp, deltaSeconds) {
+  updateEntityPath(entity, timestamp);
+  const node = entity.path[entity.pathIndex];
+  if (!node) {
+    return { moved: false, distance: 0 };
+  }
+
+  const deltaX = node.x - entity.x;
+  const deltaY = node.y - entity.y;
+  const distance = Math.hypot(deltaX, deltaY);
+  if (distance < 0.08) {
+    entity.pathIndex += 1;
+    return { moved: false, distance: 0 };
+  }
+
+  const speed = ENTITY_SPEEDS[entity.state] ?? ENTITY_SPEEDS.roam;
+  const movement = moveEntityBy(
+    entity,
+    (deltaX / distance) * speed * deltaSeconds,
+    (deltaY / distance) * speed * deltaSeconds,
+  );
+  if (movement.blocked) {
+    entity.nextPathAt = 0;
+  }
+  return movement;
+}
+
+function activeEntityChunkKey(chunkX, chunkY) {
+  return `${chunkX},${chunkY}`;
+}
+
+function isEntitySafeChunk(chunkX, chunkY, playerChunkX, playerChunkY) {
+  return (
+    Math.abs(chunkX - playerChunkX) <= ENTITY_SAFE_CHUNK_RADIUS &&
+    Math.abs(chunkY - playerChunkY) <= ENTITY_SAFE_CHUNK_RADIUS
+  );
+}
+
+function enemyMinimumSpawnChunkDistance() {
+  return ENEMY_MIN_SPAWN_CHUNK_DISTANCE[state.enemyDensity] ?? Infinity;
+}
+
+function enemySpawnChunkDistance(firstX, firstY, secondX, secondY) {
+  return Math.max(Math.abs(firstX - secondX), Math.abs(firstY - secondY));
+}
+
+function entitySpawnChunk(entity) {
+  return {
+    x: Number.isInteger(entity.spawnChunkX)
+      ? entity.spawnChunkX
+      : worldToChunk(Math.floor(entity.x)),
+    y: Number.isInteger(entity.spawnChunkY)
+      ? entity.spawnChunkY
+      : worldToChunk(Math.floor(entity.y)),
+  };
+}
+
+function canSpawnEntityInChunk(chunkX, chunkY, existingEntities) {
+  const minimumDistance = enemyMinimumSpawnChunkDistance();
+
+  return existingEntities.every((entity) => {
+    const spawnChunk = entitySpawnChunk(entity);
+    return (
+      enemySpawnChunkDistance(
+        chunkX,
+        chunkY,
+        spawnChunk.x,
+        spawnChunk.y,
+      ) >= minimumDistance
+    );
+  });
+}
+
+function spawnEntityInChunk(chunkX, chunkY, activation, attempt, existingEntities = state.entities) {
+  const random = mulberry32(
+    hashText(
+      `${state.seedHash}|entity-spawn|${chunkX}|${chunkY}|${activation}|${attempt}`,
+    ),
+  );
+  const playerObstacles = collectVisionObstacles(
+    Math.floor(state.playerX),
+    Math.floor(state.playerY),
+  );
+  const originX = chunkToWorldOrigin(chunkX);
+  const originY = chunkToWorldOrigin(chunkY);
+  const x = originX + Math.floor(random() * CHUNK_SIZE);
+  const y = originY + Math.floor(random() * CHUNK_SIZE);
+  const candidateX = x + 0.5;
+  const candidateY = y + 0.5;
+
+  if (
+    !entityCanOccupyTile(x, y) ||
+    state.visibleTiles.has(visibilityTileKey(x, y)) ||
+    !canSpawnEntityInChunk(chunkX, chunkY, existingEntities) ||
+    (Math.hypot(candidateX - state.playerX, candidateY - state.playerY) <=
+      VISION_RADIUS &&
+      hasLineOfSightBetween(
+        state.playerX,
+        state.playerY,
+        candidateX,
+        candidateY,
+        playerObstacles,
+      ))
+  ) {
+    return null;
+  }
+
+  return {
+    id: `stalker-${chunkX},${chunkY}-${activation}-${attempt}`,
+    x: candidateX,
+    y: candidateY,
+    spawnChunkX: chunkX,
+    spawnChunkY: chunkY,
+    radius: ENTITY_RADIUS,
+    facing: random() * Math.PI * 2,
+    state: "roam",
+    stateStartedAt: performance.now(),
+    targetX: candidateX,
+    targetY: candidateY,
+    lastSeenAt: -Infinity,
+    lastHeardNoiseId: null,
+    movementNoiseDistance: 0,
+    path: [],
+    pathIndex: 0,
+    nextPerceptionAt: 0,
+    nextPathAt: 0,
+    roamSequence: 0,
+    vision: null,
+  };
+}
+
+function updateActiveEntityChunks() {
+  const playerChunkX = worldToChunk(Math.floor(state.playerX));
+  const playerChunkY = worldToChunk(Math.floor(state.playerY));
+  const nextChunks = new Map();
+
+  for (
+    let chunkY = playerChunkY - ENTITY_SPAWN_CHUNK_RADIUS;
+    chunkY <= playerChunkY + ENTITY_SPAWN_CHUNK_RADIUS;
+    chunkY += 1
+  ) {
+    for (
+      let chunkX = playerChunkX - ENTITY_SPAWN_CHUNK_RADIUS;
+      chunkX <= playerChunkX + ENTITY_SPAWN_CHUNK_RADIUS;
+      chunkX += 1
+    ) {
+      const key = activeEntityChunkKey(chunkX, chunkY);
+      const existing = state.activeEntityChunks.get(key);
+      nextChunks.set(
+        key,
+        existing ?? {
+          chunkX,
+          chunkY,
+          activation: ++state.entitySpawnSequence,
+          spawnAttempted: false,
+        },
+      );
+    }
+  }
+
+  state.activeEntityChunks = nextChunks;
+  state.entities = state.entities.filter((entity) =>
+    state.activeEntityChunks.has(
+      activeEntityChunkKey(
+        worldToChunk(Math.floor(entity.x)),
+        worldToChunk(Math.floor(entity.y)),
+      ),
+    ),
+  );
+
+  const attempts = ENEMY_SPAWN_ATTEMPTS[state.enemyDensity] ?? 0;
+  for (const chunk of state.activeEntityChunks.values()) {
+    if (
+      chunk.spawnAttempted ||
+      isEntitySafeChunk(chunk.chunkX, chunk.chunkY, playerChunkX, playerChunkY)
+    ) {
+      continue;
+    }
+
+    chunk.spawnAttempted = true;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (state.entities.length >= MAX_ACTIVE_ENTITIES) {
+        return;
+      }
+
+      const entity = spawnEntityInChunk(
+        chunk.chunkX,
+        chunk.chunkY,
+        chunk.activation,
+        attempt,
+      );
+      if (entity) {
+        state.entities.push(entity);
+      }
+    }
+  }
+}
+
+function resetEntity() {
+  state.entities = [];
+  state.entityLastTimestamp = 0;
+  state.entitySpawnSequence = 0;
+  state.activeEntityChunks.clear();
+  state.playerCaught = false;
+}
+
+function showFailureScreen() {
+  stopAllMovement();
+  failureOverlay.hidden = false;
+  failureRestartButton.focus();
+}
+
+function hideFailureScreen() {
+  failureOverlay.hidden = true;
+}
+
+function restartGame() {
+  stopAllMovement();
+  setSeed(state.seed);
+}
+
+function updateEntity(entity, timestamp, deltaSeconds) {
+  if (timestamp >= entity.nextPerceptionAt) {
+    entity.vision = createEntityVisionRays(entity);
+    entity.nextPerceptionAt = timestamp + ENTITY_PERCEPTION_INTERVAL;
+    const seesPlayer = entityCanSeePlayer(entity, entity.vision);
+
+    if (seesPlayer) {
+      entity.lastSeenX = state.playerX;
+      entity.lastSeenY = state.playerY;
+      entity.lastSeenAt = timestamp;
+      if (entity.state !== "chase") {
+        setEntityState(
+          entity,
+          "chase",
+          timestamp,
+          state.playerX,
+          state.playerY,
+        );
+      }
+    } else {
+      const noise = entityHearsNoise(entity, timestamp);
+      if (noise?.directChase) {
+        entity.lastSeenX = noise.originX;
+        entity.lastSeenY = noise.originY;
+        entity.lastSeenAt = timestamp;
+        if (entity.state !== "chase") {
+          setEntityState(
+            entity,
+            "chase",
+            timestamp,
+            noise.originX,
+            noise.originY,
+          );
+        }
+      } else if (noise && entity.state !== "chase") {
+        setEntityState(
+          entity,
+          "investigate",
+          timestamp,
+          noise.originX,
+          noise.originY,
+        );
+      }
+    }
+  }
+
+  if (entity.state === "chase") {
+    if (timestamp - entity.lastSeenAt <= ENTITY_CHASE_MEMORY) {
+      entity.targetX = entity.lastSeenX;
+      entity.targetY = entity.lastSeenY;
+    } else {
+      setEntityState(entity, "search", timestamp, entity.targetX, entity.targetY);
+    }
+  } else if (entity.state === "search") {
+    if (timestamp - entity.stateStartedAt > ENTITY_SEARCH_DURATION) {
+      const target = chooseEntityRoamTarget(entity);
+      setEntityState(entity, "roam", timestamp, target.x, target.y);
+    } else if (Math.hypot(entity.targetX - entity.x, entity.targetY - entity.y) < 0.5) {
+      const target = chooseEntityRoamTarget(entity);
+      entity.targetX = target.x;
+      entity.targetY = target.y;
+      entity.nextPathAt = 0;
+    }
+  } else if (
+    (entity.state === "roam" || entity.state === "investigate") &&
+    Math.hypot(entity.targetX - entity.x, entity.targetY - entity.y) < 0.5
+  ) {
+    const target = chooseEntityRoamTarget(entity);
+    setEntityState(entity, "roam", timestamp, target.x, target.y);
+  }
+
+  const movement = moveEntityTowardTarget(entity, timestamp, deltaSeconds);
+  recordEntityMovementNoise(entity, movement.distance, timestamp);
+
+  if (
+    Math.hypot(entity.x - state.playerX, entity.y - state.playerY) <=
+    entity.radius + PLAYER_RADIUS + ENTITY_CAPTURE_DISTANCE
+  ) {
+    if (!state.playerCaught) {
+      state.playerCaught = true;
+      showFailureScreen();
+    }
+    entity.state = "caught";
+  }
+}
+
+function advanceEntitySimulation(timestamp) {
+  const previousTimestamp = state.entityLastTimestamp || timestamp;
+  const deltaSeconds = Math.min((timestamp - previousTimestamp) / 1000, 0.05);
+  state.entityLastTimestamp = timestamp;
+
+  if (!state.playerCaught) {
+    updateActiveEntityChunks();
+    for (const entity of state.entities) {
+      updateEntity(entity, timestamp, deltaSeconds);
+    }
+  }
+
+  render();
+  state.entityFrame = window.requestAnimationFrame(advanceEntitySimulation);
+}
+
+function startEntitySimulation() {
+  if (!state.entityFrame) {
+    state.entityLastTimestamp = 0;
+    state.entityFrame = window.requestAnimationFrame(advanceEntitySimulation);
+  }
+}
+
 function tryMove(direction) {
+  if (state.playerCaught) {
+    return;
+  }
+
   const deltas = {
     north: [0, -PLAYER_STEP],
     south: [0, PLAYER_STEP],
@@ -3932,6 +4832,12 @@ function movementInput() {
 }
 
 function advanceMovement(timestamp) {
+  if (state.playerCaught) {
+    state.movementFrame = 0;
+    state.movementLastTimestamp = 0;
+    return;
+  }
+
   const previousTimestamp = state.movementLastTimestamp || timestamp;
   const deltaSeconds = Math.min((timestamp - previousTimestamp) / 1000, 0.05);
   state.movementLastTimestamp = timestamp;
@@ -3992,6 +4898,10 @@ function advanceMovement(timestamp) {
 }
 
 function startMovement(direction) {
+  if (state.playerCaught) {
+    return;
+  }
+
   state.movingDirections.add(direction);
   getAudioContext();
 
@@ -4089,6 +4999,7 @@ randomSeedButton.addEventListener("click", () => {
 });
 
 followButton.addEventListener("click", followPlayer);
+failureRestartButton.addEventListener("click", restartGame);
 
 moveButtons.forEach((button) => {
   const direction = button.dataset.move;
@@ -4223,6 +5134,10 @@ window.addEventListener("keydown", (event) => {
     return;
   }
 
+  if (state.playerCaught) {
+    return;
+  }
+
   if (event.key === "Control") {
     event.preventDefault();
     state.crouching = true;
@@ -4273,3 +5188,4 @@ window.addEventListener("blur", stopAllMovement);
 new ResizeObserver(resizeCanvas).observe(mapRegion);
 applyLanguage(state.language);
 setSeed(state.seed);
+startEntitySimulation();

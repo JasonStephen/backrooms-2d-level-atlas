@@ -39,6 +39,7 @@ function createElement(value = "") {
       return { width: 0, height: 0, left: 0, top: 0 };
     },
     setPointerCapture() {},
+    focus() {},
     hasPointerCapture() {
       return false;
     },
@@ -128,6 +129,9 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
     "#audioToggleValue": createElement(),
     "#audioVolumeInput": createElement("55"),
     "#audioVolumeValue": createElement(),
+    "#enemyDensitySelect": createElement("few"),
+    "#failureOverlay": createElement(),
+    "#failureRestartButton": createElement(),
     "#chunkSizeSelect": createElement("6"),
     "#officeProbability": createElement("4"),
     "#mazeProbability": createElement("2"),
@@ -272,6 +276,8 @@ test("uses level-based biome controls with a 6 by 6 default chunk", () => {
   assert.equal(runtime.run("MAZE_PASSAGE_WIDTH"), 2);
   assert.equal(runtime.run("DENSE_PASSAGE_WIDTH"), 3);
   assert.equal(runtime.run("state.perspectiveMode"), false);
+  assert.equal(runtime.run("state.enemyDensity"), "few");
+  assert.equal(runtime.run("enemyMinimumSpawnChunkDistance()"), 5);
   assert.equal(runtime.run("EXPLORED_FOG_OPACITY"), 0.25);
   assert.equal(
     Object.values(defaults.weights).reduce((sum, value) => sum + value, 0),
@@ -973,6 +979,187 @@ test("sound controls update mute state and volume without affecting the noise mo
   assert.equal(result.noise, 0.48);
 });
 
+test("entity footsteps use the player movement sound profiles with an entity source", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const entity = {
+        id: "stalker-test",
+        x: 4.5,
+        y: -2.5,
+        state: "roam",
+        movementNoiseDistance: 0,
+      };
+      recordEntityMovementNoise(entity, MOVEMENT_PROFILES.walk.stepDistance, 100);
+      const walk = state.noiseEvents.at(-1);
+      entity.state = "chase";
+      recordEntityMovementNoise(entity, MOVEMENT_PROFILES.sprint.stepDistance, 200);
+      const sprint = state.noiseEvents.at(-1);
+      return JSON.stringify({
+        walk: {
+          source: walk.source,
+          sourceId: walk.sourceId,
+          mode: walk.mode,
+          intensity: walk.intensity,
+          range: walk.range,
+          originX: walk.originX,
+          originY: walk.originY,
+        },
+        sprint: {
+          source: sprint.source,
+          mode: sprint.mode,
+          intensity: sprint.intensity,
+          range: sprint.range,
+        },
+      });
+    })()`),
+  );
+
+  assert.deepEqual(result.walk, {
+    source: "entity",
+    sourceId: "stalker-test",
+    mode: "walk",
+    intensity: 0.48,
+    range: 6,
+    originX: 4.5,
+    originY: -2.5,
+  });
+  assert.deepEqual(result.sprint, {
+    source: "entity",
+    mode: "sprint",
+    intensity: 1,
+    range: 10,
+  });
+});
+
+test("entities ignore other entity footstep events when listening for the player", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const entity = {
+        x: 1.5,
+        y: 0.5,
+        lastHeardNoiseId: null,
+      };
+      state.noiseEvents = [{
+        id: 1,
+        source: "entity",
+        originX: 0.5,
+        originY: 0.5,
+        timestamp: 100,
+        intensity: 1,
+        range: 10,
+      }];
+      return JSON.stringify({ heard: entityHearsNoise(entity, 120) });
+    })()`),
+  );
+
+  assert.equal(result.heard, null);
+});
+
+test("enemy hearing alerts become 10 percent less likely for each percent below the chase threshold", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(
+      "JSON.stringify({ threshold: ENTITY_DIRECT_CHASE_HEARING_THRESHOLD, ten: entityNoiseAlertChance(0.1), nine: entityNoiseAlertChance(0.09), eight: entityNoiseAlertChance(0.08), zero: entityNoiseAlertChance(0) })",
+    ),
+  );
+
+  assert.equal(result.threshold, 0.1);
+  assert.equal(result.ten, 1);
+  assert.equal(result.nine, 0.9);
+  assert.equal(result.eight, 0.8);
+  assert.equal(result.zero, 0);
+});
+
+test("a player sound at 10 percent energy makes an enemy chase without line of sight", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      state.playerX = 4.5;
+      state.playerY = 0.5;
+      const entity = {
+        id: "hearing-test",
+        x: 0.5,
+        y: 0.5,
+        radius: ENTITY_RADIUS,
+        facing: Math.PI,
+        state: "roam",
+        stateStartedAt: 0,
+        targetX: 0.5,
+        targetY: 0.5,
+        lastSeenAt: -Infinity,
+        lastHeardNoiseId: null,
+        movementNoiseDistance: 0,
+        path: [],
+        pathIndex: 0,
+        nextPerceptionAt: 0,
+        nextPathAt: 0,
+        roamSequence: 0,
+        vision: null,
+      };
+      state.noiseEvents = [{
+        id: 1,
+        source: "player",
+        originX: 0.5,
+        originY: 0.5,
+        timestamp: 100,
+        intensity: 0.1,
+        range: 10,
+      }];
+      const originalCollector = collectObstaclesWithinRadius;
+      collectObstaclesWithinRadius = () => ({
+        verticalWalls: new Set(),
+        horizontalWalls: new Set(),
+        pillars: new Set(),
+      });
+      updateEntity(entity, 100, 0);
+      collectObstaclesWithinRadius = originalCollector;
+      return JSON.stringify({
+        state: entity.state,
+        targetX: entity.targetX,
+        targetY: entity.targetY,
+      });
+    })()`),
+  );
+
+  assert.equal(result.state, "chase");
+  assert.equal(result.targetX, 0.5);
+  assert.equal(result.targetY, 0.5);
+});
+
+test("being caught opens the failure screen and restart resets the current world", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      state.seed = "failure-screen";
+      state.seedHash = hashText(state.seed);
+      state.playerX = 2.5;
+      state.playerY = 3.5;
+      state.entities = [{ id: "stalker" }];
+      state.playerCaught = true;
+      showFailureScreen();
+      const shown = !document.querySelector("#failureOverlay").hidden;
+      document.querySelector("#failureRestartButton").dispatch("click", {});
+      return JSON.stringify({
+        shown,
+        hiddenAfterRestart: document.querySelector("#failureOverlay").hidden,
+        caughtAfterRestart: state.playerCaught,
+        entityCount: state.entities.length,
+        playerX: state.playerX,
+        playerY: state.playerY,
+      });
+    })()`),
+  );
+
+  assert.equal(result.shown, true);
+  assert.equal(result.hiddenAfterRestart, true);
+  assert.equal(result.caughtAfterRestart, false);
+  assert.equal(result.entityCount, 0);
+  assert.equal(result.playerX, 0.5);
+  assert.equal(result.playerY, 0.5);
+});
+
 test("noise range renders as a red gradient highlight while moving", () => {
   const runtime = createRuntime();
   runtime.run(`(() => {
@@ -1396,4 +1583,239 @@ test("static layer cache releases its canvases when the seed changes", () => {
   assert.equal(result.cacheSize, 0);
   assert.equal(result.pixelCount, 0);
   assert.equal(runtime.offscreenCanvases[0].closed, true);
+});
+
+test("entity vision cone is clipped by the same wall geometry as player sight", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const entity = { x: 0.5, y: 0.5, facing: 0 };
+      const originalCollector = collectObstaclesWithinRadius;
+      collectObstaclesWithinRadius = () => ({
+        verticalWalls: new Set(["1,0"]),
+        horizontalWalls: new Set(),
+        pillars: new Set(),
+      });
+      const vision = createEntityVisionRays(entity);
+      collectObstaclesWithinRadius = originalCollector;
+      const centerRay = vision.rays[Math.floor(vision.rays.length / 2)];
+      return JSON.stringify({
+        centerDistance: centerRay.distance,
+        rayCount: vision.rays.length,
+      });
+    })()`),
+  );
+
+  assert.equal(result.rayCount, runtime.run("ENTITY_VISION_RAY_COUNT"));
+  assert.ok(result.centerDistance < 0.51);
+  assert.ok(result.centerDistance > 0.48);
+});
+
+test("entity enters chase only when the player is inside its visible cone", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      state.playerX = 3.5;
+      state.playerY = 0.5;
+      const entity = {
+        id: "test",
+        x: 0.5,
+        y: 0.5,
+        radius: ENTITY_RADIUS,
+        facing: 0,
+        state: "roam",
+        stateStartedAt: 0,
+        targetX: 0.5,
+        targetY: 0.5,
+        lastSeenAt: -Infinity,
+        lastHeardNoiseId: null,
+        path: [],
+        pathIndex: 0,
+        nextPerceptionAt: 0,
+        nextPathAt: 0,
+        roamSequence: 0,
+        vision: null,
+      };
+      const originalCollector = collectObstaclesWithinRadius;
+      collectObstaclesWithinRadius = () => ({
+        verticalWalls: new Set(),
+        horizontalWalls: new Set(),
+        pillars: new Set(),
+      });
+      updateEntity(entity, 100, 0);
+      collectObstaclesWithinRadius = originalCollector;
+      return JSON.stringify({
+        state: entity.state,
+        targetX: entity.targetX,
+        targetY: entity.targetY,
+      });
+    })()`),
+  );
+
+  assert.equal(result.state, "chase");
+  assert.equal(result.targetX, 3.5);
+  assert.equal(result.targetY, 0.5);
+});
+
+test("entity rendering draws the red body and its cone only while visible", () => {
+  const runtime = createRuntime();
+  runtime.run(`(() => {
+      state.width = 420;
+      state.height = 300;
+      state.zoom = 30;
+      state.cameraX = 0.5;
+      state.cameraY = 0.5;
+      state.visibleTiles = new Set([visibilityTileKey(1, 0)]);
+      const entity = {
+        x: 1.5,
+        y: 0.5,
+        radius: ENTITY_RADIUS,
+        facing: 0,
+        state: "roam",
+        vision: {
+          rays: [
+            { angle: -0.5, distance: 2 },
+            { angle: 0, distance: 2 },
+            { angle: 0.5, distance: 2 },
+          ],
+        },
+      };
+      drawEntityVision(entity);
+      drawEntity(entity);
+    })()`);
+
+  assert.ok(
+    runtime.drawingCommands.some((command) => command.value === "#c8322d"),
+  );
+  assert.ok(
+    runtime.drawingCommands.some(
+      (command) => command.value === "rgba(213, 47, 38, 0.12)",
+    ),
+  );
+});
+
+test("x-ray mode reveals active entities outside the player visibility set", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const entity = { x: 9.5, y: -4.5 };
+      state.visibleTiles.clear();
+      state.perspectiveMode = false;
+      const hiddenNormally = isEntityVisibleToPlayer(entity);
+      state.perspectiveMode = true;
+      const visibleInXray = isEntityVisibleToPlayer(entity);
+      return JSON.stringify({ hiddenNormally, visibleInXray });
+    })()`),
+  );
+
+  assert.equal(result.hiddenNormally, false);
+  assert.equal(result.visibleInXray, true);
+});
+
+test("enemy difficulty enforces wider spawn chunk spacing at lower difficulties", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const distances = {};
+      for (const difficulty of ["few", "medium", "many"]) {
+        state.enemyDensity = difficulty;
+        distances[difficulty] = enemyMinimumSpawnChunkDistance();
+      }
+      return JSON.stringify(distances);
+    })()`),
+  );
+
+  assert.deepEqual(result, { few: 5, medium: 4, many: 1 });
+});
+
+test("enemy spawn spacing is evaluated from spawn chunks before choosing a tile", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      state.enemyDensity = "medium";
+      const entities = [{ spawnChunkX: 0, spawnChunkY: 0, x: 0.5, y: 0.5 }];
+      return JSON.stringify({
+        nearChunkAllowed: canSpawnEntityInChunk(3, 0, entities),
+        edgeChunkAllowed: canSpawnEntityInChunk(4, 0, entities),
+        diagonalDistance: enemySpawnChunkDistance(0, 0, 4, 4),
+      });
+    })()`),
+  );
+
+  assert.equal(result.nearChunkAllowed, false);
+  assert.equal(result.edgeChunkAllowed, true);
+  assert.equal(result.diagonalDistance, 4);
+});
+
+test("enemy density controls spawn attempts for active chunks outside the safe zone", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      state.playerX = 0.5;
+      state.playerY = 0.5;
+      state.enemyDensity = "many";
+      const attempts = [];
+      const originalSpawn = spawnEntityInChunk;
+      spawnEntityInChunk = (chunkX, chunkY, activation, attempt) => {
+        attempts.push({ chunkX, chunkY, activation, attempt });
+        return null;
+      };
+      updateActiveEntityChunks();
+      spawnEntityInChunk = originalSpawn;
+      const safeAttempts = attempts.filter(({ chunkX, chunkY }) =>
+        isEntitySafeChunk(chunkX, chunkY, 0, 0),
+      ).length;
+      return JSON.stringify({
+        attempts: attempts.length,
+        safeAttempts,
+        activeChunks: state.activeEntityChunks.size,
+        attemptsPerChunk: ENEMY_SPAWN_ATTEMPTS.many,
+      });
+    })()`),
+  );
+
+  assert.equal(result.activeChunks, 25);
+  assert.equal(result.safeAttempts, 0);
+  assert.equal(result.attempts, 16 * result.attemptsPerChunk);
+});
+
+test("entities unload when their owning chunk leaves the active chunk range", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      state.enemyDensity = "none";
+      state.playerX = 0.5;
+      state.playerY = 0.5;
+      updateActiveEntityChunks();
+      state.entities = [{ x: chunkToWorldOrigin(2) + 0.5, y: 0.5 }];
+      state.playerX = chunkToWorldOrigin(6) + 0.5;
+      updateActiveEntityChunks();
+      return JSON.stringify({
+        entityCount: state.entities.length,
+        activeChunks: state.activeEntityChunks.size,
+      });
+    })()`),
+  );
+
+  assert.equal(result.entityCount, 0);
+  assert.equal(result.activeChunks, 25);
+});
+
+test("world settings persist the selected enemy spawn density", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      document.querySelector("#enemyDensitySelect").value = "medium";
+      applyWorldSettings();
+      return JSON.stringify({
+        density: state.enemyDensity,
+        attempts: ENEMY_SPAWN_ATTEMPTS[state.enemyDensity],
+        entityCount: state.entities.length,
+      });
+    })()`),
+  );
+
+  assert.equal(result.density, "medium");
+  assert.equal(result.attempts, 2);
+  assert.equal(result.entityCount, 0);
 });

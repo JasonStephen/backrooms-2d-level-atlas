@@ -8,7 +8,7 @@
       content="可无限延展的 Level 0 后室地图生成器。"
     />
     <title>Level 0 Atlas</title>
-    <link rel="stylesheet" href="styles.css?v=sound-visual-v18" />
+    <link rel="stylesheet" href="styles.css?v=failure-impact-v20" />
   </head>
   <body>
     <div class="app-shell">
@@ -249,6 +249,15 @@
                   <output id="audioVolumeValue">55%</output>
                 </span>
               </label>
+              <label class="setting-field" for="enemyDensitySelect">
+                <span data-i18n="enemyDensity">ENEMY DIFFICULTY</span>
+                <select id="enemyDensitySelect" aria-label="Enemy difficulty">
+                  <option value="none" data-i18n="enemyNone">NONE</option>
+                  <option value="few" selected data-i18n="enemyFew">FEW</option>
+                  <option value="medium" data-i18n="enemyMedium">MEDIUM</option>
+                  <option value="many" data-i18n="enemyMany">MANY</option>
+                </select>
+              </label>
               <label class="setting-field" for="chunkSizeSelect">
                 <span data-i18n="cellBlock">CELL BLOCK</span>
                 <select id="chunkSizeSelect" name="chunkSize">
@@ -346,6 +355,25 @@
       </main>
     </div>
 
-    <script src="app.js?v=noise-motion-v25"></script>
+    <section
+      id="failureOverlay"
+      class="failure-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="failureTitle"
+      aria-describedby="failureMessage"
+      hidden
+    >
+      <div class="failure-dialog">
+        <p class="failure-kicker" data-i18n="failureKicker">CONNECTION LOST</p>
+        <h2 id="failureTitle" data-i18n="failureTitle">YOU FAILED</h2>
+        <p id="failureMessage" data-i18n="failureMessage">The entity found you.</p>
+        <button type="button" id="failureRestartButton" class="failure-restart" data-i18n="restart">
+          RESTART
+        </button>
+      </div>
+    </section>
+
+    <script src="app.js?v=failure-screen-v26"></script>
   </body>
 </html>
