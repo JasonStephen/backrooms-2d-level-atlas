@@ -13,16 +13,37 @@ const appSource = fs.readFileSync(
 
 function createElement(value = "") {
   const listeners = new Map();
+  const attributes = new Map();
+  const classes = new Set();
+  const styleValues = new Map();
 
   return {
     value,
     checked: false,
     hidden: false,
-    style: {},
+    disabled: false,
+    textContent: "",
+    parentElement: null,
+    style: {
+      setProperty(name, nextValue) {
+        styleValues.set(name, nextValue);
+        this[name] = nextValue;
+      },
+      getPropertyValue(name) {
+        return styleValues.get(name) ?? this[name] ?? "";
+      },
+    },
     dataset: {},
     classList: {
-      add() {},
-      remove() {},
+      add(...names) {
+        names.forEach((name) => classes.add(name));
+      },
+      remove(...names) {
+        names.forEach((name) => classes.delete(name));
+      },
+      contains(name) {
+        return classes.has(name);
+      },
     },
     addEventListener(type, listener) {
       const registeredListeners = listeners.get(type) ?? [];
@@ -34,7 +55,15 @@ function createElement(value = "") {
         listener(event);
       }
     },
-    setAttribute() {},
+    setAttribute(name, nextValue) {
+      attributes.set(name, String(nextValue));
+    },
+    getAttribute(name) {
+      return attributes.get(name) ?? null;
+    },
+    contains(target) {
+      return target === this;
+    },
     getBoundingClientRect() {
       return { width: 0, height: 0, left: 0, top: 0 };
     },
@@ -113,6 +142,7 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
     "#hoverZoneReadout": createElement(),
     "#zoomReadout": createElement(),
     "#viewportReadout": createElement(),
+    "#nearestExitReadout": createElement(),
     "#regionReadout": createElement(),
     "#wallStatsReadout": createElement(),
     "#performanceReadout": createElement(),
@@ -130,8 +160,12 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
     "#audioVolumeInput": createElement("55"),
     "#audioVolumeValue": createElement(),
     "#enemyDensitySelect": createElement("few"),
+    "#exitGuidanceToggle": createElement(),
+    "#exitGuidanceValue": createElement(),
     "#failureOverlay": createElement(),
     "#failureRestartButton": createElement(),
+    "#successOverlay": createElement(),
+    "#successRestartButton": createElement(),
     "#chunkSizeSelect": createElement("6"),
     "#officeProbability": createElement("4"),
     "#mazeProbability": createElement("2"),
@@ -146,7 +180,32 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
     "#languageSelect": createElement("zh"),
     "#movementReadout": createElement(),
     "#noiseReadout": createElement(),
+    "#failureMessage": createElement(),
+    "#healthValue": createElement(),
+    "#healthBar": createElement(),
+    "#healthProgress": createElement(),
+    "#sanityValue": createElement(),
+    "#sanityBar": createElement(),
+    "#sanityProgress": createElement(),
+    "#energyValue": createElement(),
+    "#energyBar": createElement(),
+    "#energyProgress": createElement(),
+    "#inventoryPanel": createElement(),
+    "#inventoryCloseButton": createElement(),
+    "#inventorySlots": createElement(),
+    "#inventoryContextMenu": createElement(),
+    "#inventoryUseButton": createElement(),
+    "#inventoryDropButton": createElement(),
+    "#interactionToast": createElement(),
   };
+  const inventorySlotElements = Array.from({ length: 4 }, (_, index) => {
+    const element = createElement();
+    element.dataset.inventorySlot = String(index);
+    return element;
+  });
+  for (const stat of ["health", "sanity", "energy"]) {
+    elements[`#${stat}Bar`].parentElement = elements[`#${stat}Progress`];
+  }
 
   elements["#audioToggle"].checked = true;
   elements["#mapCanvas"].getContext = () => drawingContext;
@@ -184,8 +243,10 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
       querySelector(selector) {
         return elements[selector] ?? createElement();
       },
-      querySelectorAll() {
-        return [];
+      querySelectorAll(selector) {
+        return selector === "[data-inventory-slot]"
+          ? inventorySlotElements
+          : [];
       },
     },
     window: {
@@ -199,6 +260,8 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
         return 1;
       },
       addEventListener() {},
+      innerWidth: 1280,
+      innerHeight: 720,
     },
     ResizeObserver: class {
       observe() {}
@@ -236,6 +299,7 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
       return vm.runInContext(source, context);
     },
     elements,
+    inventorySlotElements,
     drawingCommands,
     fogCommands,
     noiseCommands,
@@ -1057,22 +1121,24 @@ test("entities ignore other entity footstep events when listening for the player
   assert.equal(result.heard, null);
 });
 
-test("enemy hearing alerts become 10 percent less likely for each percent below the chase threshold", () => {
+test("purple entities hear more sharply than reduced-sensitivity red entities", () => {
   const runtime = createRuntime();
   const result = JSON.parse(
     runtime.run(
-      "JSON.stringify({ threshold: ENTITY_DIRECT_CHASE_HEARING_THRESHOLD, ten: entityNoiseAlertChance(0.1), nine: entityNoiseAlertChance(0.09), eight: entityNoiseAlertChance(0.08), zero: entityNoiseAlertChance(0) })",
+      "JSON.stringify({ threshold: ENTITY_DIRECT_CHASE_HEARING_THRESHOLD, red: entityNoiseAlertChance({ kind: 'red' }, 0.1), purple: entityNoiseAlertChance({ kind: 'purple' }, 0.1), redMultiplier: entityHearingMultiplier({ kind: 'red' }), purpleMultiplier: entityHearingMultiplier({ kind: 'purple' }), redRange: entityHearingRange({ kind: 'red' }, { range: 10 }), purpleRange: entityHearingRange({ kind: 'purple' }, { range: 10 }) })",
     ),
   );
 
-  assert.equal(result.threshold, 0.1);
-  assert.equal(result.ten, 1);
-  assert.equal(result.nine, 0.9);
-  assert.equal(result.eight, 0.8);
-  assert.equal(result.zero, 0);
+  assert.equal(result.threshold, 0.12);
+  assert.equal(result.redMultiplier, 0.72);
+  assert.equal(result.purpleMultiplier, 1.45);
+  assert.ok(Math.abs(result.redRange - 7.2) < 1e-9);
+  assert.ok(Math.abs(result.purpleRange - 14.5) < 1e-9);
+  assert.ok(result.purple > result.red);
+  assert.equal(result.purple, 1);
 });
 
-test("a player sound at 10 percent energy makes an enemy chase without line of sight", () => {
+test("a sufficiently loud player sound makes an enemy chase without line of sight", () => {
   const runtime = createRuntime();
   const result = JSON.parse(
     runtime.run(`(() => {
@@ -1080,10 +1146,68 @@ test("a player sound at 10 percent energy makes an enemy chase without line of s
       state.playerY = 0.5;
       const entity = {
         id: "hearing-test",
+        kind: "red",
         x: 0.5,
         y: 0.5,
         radius: ENTITY_RADIUS,
         facing: Math.PI,
+        state: "roam",
+        stateStartedAt: 0,
+        targetX: 0.5,
+        targetY: 0.5,
+        lastSeenAt: -Infinity,
+        lastHeardNoiseId: null,
+        movementNoiseDistance: 0,
+        path: [],
+        pathIndex: 0,
+        nextPerceptionAt: 0,
+        nextPathAt: 0,
+        roamSequence: 0,
+        vision: null,
+      };
+      state.noiseEvents = [{
+        id: 1,
+        source: "player",
+        originX: 0.5,
+        originY: 0.5,
+        timestamp: 100,
+        intensity: 0.2,
+        range: 10,
+      }];
+      const originalCollector = collectObstaclesWithinRadius;
+      collectObstaclesWithinRadius = () => ({
+        verticalWalls: new Set(),
+        horizontalWalls: new Set(),
+        pillars: new Set(),
+      });
+      updateEntity(entity, 100, 0);
+      collectObstaclesWithinRadius = originalCollector;
+      return JSON.stringify({
+        state: entity.state,
+        targetX: entity.targetX,
+        targetY: entity.targetY,
+      });
+    })()`),
+  );
+
+  assert.equal(result.state, "chase");
+  assert.equal(result.targetX, 0.5);
+  assert.equal(result.targetY, 0.5);
+});
+
+test("purple entities have no vision but can chase a quieter player sound", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      state.playerX = 3.5;
+      state.playerY = 0.5;
+      const entity = {
+        id: "purple-hearing-test",
+        kind: "purple",
+        x: 0.5,
+        y: 0.5,
+        radius: ENTITY_RADIUS,
+        facing: 0,
         state: "roam",
         stateStartedAt: 0,
         targetX: 0.5,
@@ -1116,19 +1240,17 @@ test("a player sound at 10 percent energy makes an enemy chase without line of s
       updateEntity(entity, 100, 0);
       collectObstaclesWithinRadius = originalCollector;
       return JSON.stringify({
+        visionRays: entity.vision.rays.length,
         state: entity.state,
-        targetX: entity.targetX,
-        targetY: entity.targetY,
       });
     })()`),
   );
 
+  assert.equal(result.visionRays, 0);
   assert.equal(result.state, "chase");
-  assert.equal(result.targetX, 0.5);
-  assert.equal(result.targetY, 0.5);
 });
 
-test("being caught opens the failure screen and restart resets the current world", () => {
+test("death opens the failure screen and restart resets the current world", () => {
   const runtime = createRuntime();
   const result = JSON.parse(
     runtime.run(`(() => {
@@ -1137,27 +1259,281 @@ test("being caught opens the failure screen and restart resets the current world
       state.playerX = 2.5;
       state.playerY = 3.5;
       state.entities = [{ id: "stalker" }];
-      state.playerCaught = true;
+      state.health = 0;
+      state.playerDead = true;
+      state.deathCause = "health";
       showFailureScreen();
       const shown = !document.querySelector("#failureOverlay").hidden;
       document.querySelector("#failureRestartButton").dispatch("click", {});
       return JSON.stringify({
         shown,
         hiddenAfterRestart: document.querySelector("#failureOverlay").hidden,
-        caughtAfterRestart: state.playerCaught,
+        deadAfterRestart: state.playerDead,
+        healthAfterRestart: state.health,
+        sanityAfterRestart: state.sanity,
+        energyAfterRestart: state.energy,
         entityCount: state.entities.length,
         playerX: state.playerX,
         playerY: state.playerY,
+        spawnLimit: PLAYER_SPAWN_LIMIT,
       });
     })()`),
   );
 
   assert.equal(result.shown, true);
   assert.equal(result.hiddenAfterRestart, true);
-  assert.equal(result.caughtAfterRestart, false);
+  assert.equal(result.deadAfterRestart, false);
+  assert.equal(result.healthAfterRestart, 100);
+  assert.equal(result.sanityAfterRestart, 100);
+  assert.equal(result.energyAfterRestart, 100);
   assert.equal(result.entityCount, 0);
-  assert.equal(result.playerX, 0.5);
-  assert.equal(result.playerY, 0.5);
+  assert.ok(Math.abs(result.playerX) <= result.spawnLimit + 0.5);
+  assert.ok(Math.abs(result.playerY) <= result.spawnLimit + 0.5);
+});
+
+test("each new session spawns the player within plus or minus 100 tiles", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      setSeed("random-spawn");
+      return JSON.stringify({
+        x: state.playerX,
+        y: state.playerY,
+        withinRange:
+          Math.abs(state.playerX) <= PLAYER_SPAWN_LIMIT + 0.5 &&
+          Math.abs(state.playerY) <= PLAYER_SPAWN_LIMIT + 0.5,
+      });
+    })()`),
+  );
+
+  assert.equal(result.withinRange, true);
+});
+
+test("infinite exit cells create clear two by two exits outside the origin safe radius", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const originalClear = exitFootprintIsClear;
+      exitFootprintIsClear = () => true;
+      state.sessionNonce = "exit-test";
+      resetExits();
+      const exits = [];
+      for (let cellY = -3; cellY <= 3; cellY += 1) {
+        for (let cellX = -3; cellX <= 3; cellX += 1) {
+          const exit = getExitForGridCell(cellX, cellY);
+          if (exit) exits.push(exit);
+        }
+      }
+      const first = getExitForGridCell(3, 1);
+      const next = getExitForGridCell(4, 1);
+      exitFootprintIsClear = originalClear;
+      return JSON.stringify({
+        count: exits.length,
+        allOutsideOrigin: exits.every((exit) =>
+          Math.hypot(exit.x + 1, exit.y + 1) >= EXIT_MIN_ORIGIN_DISTANCE,
+        ),
+        neighborDistance: Math.hypot(first.x - next.x, first.y - next.y),
+      });
+    })()`),
+  );
+
+  assert.ok(result.count > 15);
+  assert.equal(result.allOutsideOrigin, true);
+  assert.ok(result.neighborDistance >= 50);
+  assert.ok(result.neighborDistance <= 150);
+});
+
+test("enemy difficulty scales infinite exit density from three to one layers", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const density = {};
+      for (const difficulty of ["none", "few", "medium", "many"]) {
+        state.enemyDensity = difficulty;
+        density[difficulty] = exitDensityMultiplier();
+      }
+      return JSON.stringify(density);
+    })()`),
+  );
+
+  assert.deepEqual(result, { none: 3, few: 2, medium: 1, many: 1 });
+});
+
+test("lower enemy difficulties expose more exit layers in the same world area", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const originalCellExit = getExitForGridCell;
+      getExitForGridCell = (cellX, cellY, layer) => ({
+        x: cellX * 10 + layer,
+        y: cellY * 10 + layer,
+      });
+      const bounds = { left: 0, right: 1, top: 0, bottom: 1 };
+      state.enemyDensity = "many";
+      const hard = getExitsWithinBounds(bounds).length;
+      state.enemyDensity = "few";
+      const easy = getExitsWithinBounds(bounds).length;
+      state.enemyDensity = "none";
+      const peaceful = getExitsWithinBounds(bounds).length;
+      getExitForGridCell = originalCellExit;
+      return JSON.stringify({ hard, easy, peaceful });
+    })()`),
+  );
+
+  assert.equal(result.easy, result.hard * 2);
+  assert.equal(result.peaceful, result.hard * 3);
+});
+
+test("purple entity speed sits between player crouch and normal walk speed", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(
+      "JSON.stringify({ purple: PURPLE_ENTITY_SPEED, crouch: PLAYER_MAX_SPEED * MOVEMENT_PROFILES.crouch.speedMultiplier, walk: PLAYER_MAX_SPEED * MOVEMENT_PROFILES.walk.speedMultiplier })",
+    ),
+  );
+
+  assert.ok(result.purple > result.crouch);
+  assert.ok(result.purple < result.walk);
+});
+
+test("the same map seed receives different exit placements for different sessions", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const originalClear = exitFootprintIsClear;
+      exitFootprintIsClear = () => true;
+      state.seedHash = hashText("shared-map");
+      state.sessionNonce = "first-session";
+      resetExits();
+      const first = getExitForGridCell(3, -2);
+      state.sessionNonce = "second-session";
+      resetExits();
+      const second = getExitForGridCell(3, -2);
+      exitFootprintIsClear = originalClear;
+      return JSON.stringify({ first, second });
+    })()`),
+  );
+
+  assert.notDeepEqual(result.first, result.second);
+});
+
+test("exit caching remains bounded while distant regions are discovered", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const originalClear = exitFootprintIsClear;
+      exitFootprintIsClear = () => true;
+      resetExits();
+      for (let cellX = 0; cellX < MAX_CACHED_EXITS + 40; cellX += 1) {
+        getExitForGridCell(cellX, 3);
+      }
+      exitFootprintIsClear = originalClear;
+      return JSON.stringify({
+        cacheSize: state.exitCache.size,
+        maxCacheSize: MAX_CACHED_EXITS,
+      });
+    })()`),
+  );
+
+  assert.equal(result.cacheSize, result.maxCacheSize);
+});
+
+test("standing on a green exit and escaping opens the success screen", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      resetExits();
+      state.exitCache.set(exitGridCellKey(0, 0), { x: 10, y: 20 });
+      state.playerX = 10.5;
+      state.playerY = 21.5;
+      escapeThroughExit();
+      return JSON.stringify({
+        escaped: state.playerEscaped,
+        shown: !document.querySelector("#successOverlay").hidden,
+      });
+    })()`),
+  );
+
+  assert.equal(result.escaped, true);
+  assert.equal(result.shown, true);
+});
+
+test("the escape key works while the difficulty select keeps focus", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      resetExits();
+      state.exitCache.set(exitGridCellKey(0, 0), { x: 10, y: 20 });
+      state.playerX = 10.5;
+      state.playerY = 21.5;
+      let prevented = false;
+      handleGameKeyDown({
+        key: "F",
+        target: new HTMLSelectElement(),
+        preventDefault() { prevented = true; },
+      });
+      return JSON.stringify({ escaped: state.playerEscaped, prevented });
+    })()`),
+  );
+
+  assert.equal(result.escaped, true);
+  assert.equal(result.prevented, true);
+});
+
+test("nearest exit guidance selects the closest generated exit and updates its toggle", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const originalCellExit = getExitForGridCell;
+      getExitForGridCell = (cellX, cellY) => {
+        if (cellX === 0 && cellY === 0) return { x: 20, y: 20 };
+        if (cellX === 1 && cellY === 0) return { x: 90, y: 0 };
+        return null;
+      };
+      state.playerX = 3.5;
+      state.playerY = 2.5;
+      const nearest = getNearestExit();
+      setExitGuidance(true);
+      const toggle = document.querySelector("#exitGuidanceToggle");
+      const label = document.querySelector("#exitGuidanceValue").textContent;
+      getExitForGridCell = originalCellExit;
+      return JSON.stringify({
+        x: nearest.x,
+        y: nearest.y,
+        enabled: state.exitGuidance,
+        checked: toggle.checked,
+        label,
+      });
+    })()`),
+  );
+
+  assert.equal(result.x, 20);
+  assert.equal(result.y, 20);
+  assert.equal(result.enabled, true);
+  assert.equal(result.checked, true);
+  assert.equal(result.label, "开启");
+});
+
+test("enabled exit guidance draws a direct dashed line toward the nearest exit", () => {
+  const runtime = createRuntime();
+  runtime.run(`(() => {
+    const originalNearest = getNearestExit;
+    getNearestExit = () => ({ x: 20, y: 0, targetX: 21, targetY: 1, distance: 20 });
+    state.width = 420;
+    state.height = 300;
+    state.zoom = 30;
+    state.cameraX = 0.5;
+    state.cameraY = 0.5;
+    state.exitGuidance = true;
+    drawExitGuidance();
+    getNearestExit = originalNearest;
+  })()`);
+
+  assert.ok(
+    runtime.drawingCommands.some(
+      (command) => command.operation === "setLineDash",
+    ),
+  );
 });
 
 test("noise range renders as a red gradient highlight while moving", () => {
@@ -1712,20 +2088,60 @@ test("x-ray mode reveals active entities outside the player visibility set", () 
   assert.equal(result.visibleInXray, true);
 });
 
-test("enemy difficulty enforces wider spawn chunk spacing at lower difficulties", () => {
+test("enemy difficulty applies the requested lower spawn attempt levels", () => {
   const runtime = createRuntime();
   const result = JSON.parse(
     runtime.run(`(() => {
-      const distances = {};
-      for (const difficulty of ["few", "medium", "many"]) {
-        state.enemyDensity = difficulty;
-        distances[difficulty] = enemyMinimumSpawnChunkDistance();
+      const settings = {};
+      for (const level of ["few", "medium", "many"]) {
+        state.enemyDensity = level;
+        settings[level] = {
+          attempts: ENEMY_SPAWN_ATTEMPTS[level],
+          minimumDistance: enemyMinimumSpawnChunkDistance(),
+        };
       }
-      return JSON.stringify(distances);
+      return JSON.stringify(settings);
     })()`),
   );
 
-  assert.deepEqual(result, { few: 5, medium: 4, many: 1 });
+  assert.deepEqual(result, {
+    few: { attempts: 1, minimumDistance: 5 },
+    medium: { attempts: 1, minimumDistance: 5 },
+    many: { attempts: 2, minimumDistance: 4 },
+  });
+});
+
+test("easy difficulty reduces every enemy chase speed by 33 percent", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const speeds = [];
+      const originalMove = moveEntityBy;
+      moveEntityBy = (_entity, deltaX, deltaY) => {
+        speeds.push(Math.hypot(deltaX, deltaY));
+        return { blocked: false, moved: true };
+      };
+      state.enemyDensity = "few";
+      for (const kind of ["red", "purple"]) {
+        moveEntityTowardTarget({
+          kind,
+          state: "chase",
+          x: 0,
+          y: 0,
+          targetX: 10,
+          targetY: 0,
+          path: [{ x: 10, y: 0 }],
+          pathIndex: 0,
+          nextPathAt: Infinity,
+        }, 0, 1);
+      }
+      moveEntityBy = originalMove;
+      return JSON.stringify({ speeds, multiplier: EASY_DIFFICULTY_CHASE_SPEED_MULTIPLIER });
+    })()`),
+  );
+
+  assert.equal(result.speeds[0], 3.9 * result.multiplier);
+  assert.equal(result.speeds[1], 2.4 * result.multiplier);
 });
 
 test("enemy spawn spacing is evaluated from spawn chunks before choosing a tile", () => {
@@ -1735,19 +2151,19 @@ test("enemy spawn spacing is evaluated from spawn chunks before choosing a tile"
       state.enemyDensity = "medium";
       const entities = [{ spawnChunkX: 0, spawnChunkY: 0, x: 0.5, y: 0.5 }];
       return JSON.stringify({
-        nearChunkAllowed: canSpawnEntityInChunk(3, 0, entities),
-        edgeChunkAllowed: canSpawnEntityInChunk(4, 0, entities),
-        diagonalDistance: enemySpawnChunkDistance(0, 0, 4, 4),
+        nearChunkAllowed: canSpawnEntityInChunk(4, 0, entities),
+        edgeChunkAllowed: canSpawnEntityInChunk(5, 0, entities),
+        diagonalDistance: enemySpawnChunkDistance(0, 0, 5, 5),
       });
     })()`),
   );
 
   assert.equal(result.nearChunkAllowed, false);
   assert.equal(result.edgeChunkAllowed, true);
-  assert.equal(result.diagonalDistance, 4);
+  assert.equal(result.diagonalDistance, 5);
 });
 
-test("enemy density controls spawn attempts for active chunks outside the safe zone", () => {
+test("enemy density controls spawn attempts for nearby active chunks outside the safe zone", () => {
   const runtime = createRuntime();
   const result = JSON.parse(
     runtime.run(`(() => {
@@ -1774,9 +2190,9 @@ test("enemy density controls spawn attempts for active chunks outside the safe z
     })()`),
   );
 
-  assert.equal(result.activeChunks, 25);
+  assert.equal(result.activeChunks, 9);
   assert.equal(result.safeAttempts, 0);
-  assert.equal(result.attempts, 16 * result.attemptsPerChunk);
+  assert.equal(result.attempts, 8 * result.attemptsPerChunk);
 });
 
 test("entities unload when their owning chunk leaves the active chunk range", () => {
@@ -1798,7 +2214,7 @@ test("entities unload when their owning chunk leaves the active chunk range", ()
   );
 
   assert.equal(result.entityCount, 0);
-  assert.equal(result.activeChunks, 25);
+  assert.equal(result.activeChunks, 9);
 });
 
 test("world settings persist the selected enemy spawn density", () => {
@@ -1816,6 +2232,577 @@ test("world settings persist the selected enemy spawn density", () => {
   );
 
   assert.equal(result.density, "medium");
-  assert.equal(result.attempts, 2);
+  assert.equal(result.attempts, 1);
   assert.equal(result.entityCount, 0);
+});
+
+test("player vitals clamp to 100 and health or sanity death is idempotent", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      resetPlayerVitals();
+      state.health = 90;
+      restorePlayerStat("health", 25);
+      const cappedHealth = state.health;
+      adjustPlayerStat("health", -150);
+      const healthDeath = {
+        dead: state.playerDead,
+        cause: state.deathCause,
+        health: state.health,
+      };
+      const secondKill = killPlayer("sanity");
+      resetPlayerVitals();
+      adjustPlayerStat("sanity", -100);
+      return JSON.stringify({
+        cappedHealth,
+        healthDeath,
+        secondKill,
+        sanityDeath: {
+          dead: state.playerDead,
+          cause: state.deathCause,
+          sanity: state.sanity,
+        },
+      });
+    })()`),
+  );
+
+  assert.equal(result.cappedHealth, 100);
+  assert.deepEqual(result.healthDeath, {
+    dead: true,
+    cause: "health",
+    health: 0,
+  });
+  assert.equal(result.secondKill, false);
+  assert.deepEqual(result.sanityDeath, {
+    dead: true,
+    cause: "sanity",
+    sanity: 0,
+  });
+});
+
+test("energy uses actual movement mode, ignores difficulty, and unlocks sprint at 20", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const settle = (mode, moved, startingEnergy = 50, seconds = 1) => {
+        state.playerDead = false;
+        state.playerEscaped = false;
+        state.energyExhausted = false;
+        state.energy = startingEnergy;
+        state.playerMovementMode = mode;
+        state.playerMovementDistance = moved ? 1 : 0;
+        updatePlayerEnergy(seconds);
+        return state.energy;
+      };
+      const rates = {
+        sprint: settle("sprint", true),
+        walk: settle("walk", true),
+        crouch: settle("crouch", true),
+        stationary: settle("sprint", false),
+      };
+      state.enemyDensity = "many";
+      const hardSprint = settle("sprint", true);
+      const depleted = settle("sprint", true, 100, 10);
+      state.sprinting = true;
+      const exhaustedMode = currentMovementProfile().mode;
+      adjustPlayerStat("energy", 19);
+      const stillExhausted = state.energyExhausted;
+      adjustPlayerStat("energy", 1);
+      return JSON.stringify({
+        rates,
+        hardSprint,
+        depleted,
+        exhaustedMode,
+        stillExhausted,
+        unlocked: !state.energyExhausted,
+        resumedMode: currentMovementProfile().mode,
+      });
+    })()`),
+  );
+
+  assert.deepEqual(result.rates, {
+    sprint: 40,
+    walk: 55,
+    crouch: 57.5,
+    stationary: 60,
+  });
+  assert.equal(result.hardSprint, 40);
+  assert.equal(result.depleted, 0);
+  assert.equal(result.exhaustedMode, "walk");
+  assert.equal(result.stillExhausted, true);
+  assert.equal(result.unlocked, true);
+  assert.equal(result.resumedMode, "sprint");
+});
+
+test("enemy damage uses independent multipliers, immunity, and removes the attacker", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      state.playerX = 0;
+      state.playerY = 0;
+      state.playerDead = false;
+      state.playerEscaped = false;
+      const damage = {};
+      let timestamp = 1000;
+      for (const difficulty of ["none", "few", "medium", "many"]) {
+        state.enemyDensity = difficulty;
+        state.health = 100;
+        state.playerInvulnerableUntil = 0;
+        state.entities = [{ id: "red", kind: "red", x: 0.7, y: 0 }];
+        applyEnemyContactDamage(timestamp);
+        damage[difficulty] = 100 - state.health;
+        timestamp += 2000;
+      }
+      state.enemyDensity = "none";
+      state.health = 100;
+      state.playerInvulnerableUntil = 0;
+      state.entities = [
+        { id: "far-red", kind: "red", x: 0.7, y: 0 },
+        { id: "near-purple", kind: "purple", x: 0.4, y: 0 },
+      ];
+      const attacker = applyEnemyContactDamage(10000);
+      const afterFirstHit = state.health;
+      const remainingAfterFirstHit = state.entities.map((entity) => entity.id);
+      applyEnemyContactDamage(10500);
+      const afterImmuneHit = state.health;
+      state.playerInvulnerableUntil = 0;
+      state.health = 100;
+      state.entities = [
+        { id: "b", kind: "red", x: 0.4, y: 0 },
+        { id: "a", kind: "red", x: -0.4, y: 0 },
+      ];
+      return JSON.stringify({
+        damage,
+        attacker: attacker.id,
+        afterFirstHit,
+        remainingAfterFirstHit,
+        afterImmuneHit,
+        stableTie: getNearestAttackingEntity().id,
+      });
+    })()`),
+  );
+
+  assert.deepEqual(result.damage, {
+    none: 25,
+    few: 25,
+    medium: 31.25,
+    many: 37.5,
+  });
+  assert.equal(result.attacker, "near-purple");
+  assert.equal(result.afterFirstHit, 50);
+  assert.deepEqual(result.remainingAfterFirstHit, ["far-red"]);
+  assert.equal(result.afterImmuneHit, 50);
+  assert.equal(result.stableTie, "a");
+});
+
+test("pursuing enemies take a longer bounded route around walls", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const originalOccupy = entityCanOccupyTile;
+      const originalTraverse = entityCanTraverse;
+      entityCanOccupyTile = () => true;
+      entityCanTraverse = (fromX, fromY, toX, toY) => {
+        const crossesWall =
+          (fromX === 0 && toX === 1) ||
+          (fromX === 1 && toX === 0);
+        return !crossesWall || Math.abs(fromY) >= 20;
+      };
+      const localPath = findEntityPath(0.5, 0.5, 2.5, 0.5);
+      const entity = {
+        state: "chase",
+        x: 0.5,
+        y: 0.5,
+        targetX: 2.5,
+        targetY: 0.5,
+        path: [],
+        pathIndex: 0,
+        nextPathAt: 0,
+      };
+      updateEntityPath(entity, 0);
+      const lastNode = entity.path.at(-1) ?? null;
+      const furthestDetour = Math.max(
+        0,
+        ...entity.path.map((node) => Math.abs(node.y - 0.5)),
+      );
+      entityCanOccupyTile = originalOccupy;
+      entityCanTraverse = originalTraverse;
+      return JSON.stringify({
+        localLength: localPath.length,
+        pursuitLength: entity.path.length,
+        lastNode,
+        furthestDetour,
+      });
+    })()`),
+  );
+
+  assert.equal(result.localLength, 0);
+  assert.ok(result.pursuitLength > 36);
+  assert.deepEqual(result.lastNode, { x: 2.5, y: 0.5 });
+  assert.ok(result.furthestDetour >= 20);
+});
+
+test("sanity drain uses chase replacement, one obstruction penalty, and strongest enemy only", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const originalSight = hasLineOfSightBetween;
+      const originalCollector = collectObstaclesWithinRadius;
+      const obstacles = {
+        verticalWalls: new Set(),
+        horizontalWalls: new Set(),
+        pillars: new Set(),
+      };
+      const red = { id: "red", kind: "red", x: 6, y: 0, state: "roam" };
+      state.playerX = 0;
+      state.playerY = 0;
+      hasLineOfSightBetween = () => true;
+      const rangeBoundary = enemySanityDrainPerSecond(red, obstacles);
+      red.state = "chase";
+      const chasing = enemySanityDrainPerSecond(red, obstacles);
+      hasLineOfSightBetween = () => false;
+      const obstructed = enemySanityDrainPerSecond(red, obstacles);
+      hasLineOfSightBetween = () => true;
+      collectObstaclesWithinRadius = () => obstacles;
+      state.entities = [
+        { id: "red", kind: "red", x: 2, y: 0, state: "chase" },
+        { id: "purple", kind: "purple", x: 1, y: 0, state: "chase" },
+      ];
+      state.enemyDensity = "medium";
+      state.playerDead = false;
+      state.playerEscaped = false;
+      state.sanity = 100;
+      const drain = updatePlayerSanity(1);
+      const afterOneSecond = state.sanity;
+      state.sanity = 100;
+      updatePlayerSanity(0.5);
+      updatePlayerSanity(0.5);
+      const afterTwoFrames = state.sanity;
+      hasLineOfSightBetween = originalSight;
+      collectObstaclesWithinRadius = originalCollector;
+      return JSON.stringify({
+        rangeBoundary,
+        chasing,
+        obstructed,
+        drain,
+        afterOneSecond,
+        afterTwoFrames,
+      });
+    })()`),
+  );
+
+  assert.equal(result.rangeBoundary, 0.2);
+  assert.equal(result.chasing, 2);
+  assert.equal(result.obstructed, 1);
+  assert.equal(result.drain, 2.5);
+  assert.equal(result.afterOneSecond, 97.5);
+  assert.equal(result.afterTwoFrames, 97.5);
+});
+
+test("item configs expose five independent effects and exact glow probability ratios", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`JSON.stringify({
+      configs: ITEM_CONFIGS,
+      easyTotal: totalItemSpawnChance("few"),
+      hardTotal: totalItemSpawnChance("many"),
+    })`),
+  );
+
+  assert.equal(result.configs.length, 5);
+  assert.deepEqual(
+    result.configs.map(({ id, targetStat, restoreAmount, stackLimit }) => ({
+      id,
+      targetStat,
+      restoreAmount,
+      stackLimit,
+    })),
+    [
+      { id: "almondWater", targetStat: "sanity", restoreAmount: 25, stackLimit: 1 },
+      { id: "superAlmondWater", targetStat: "sanity", restoreAmount: 50, stackLimit: 1 },
+      { id: "royalRation", targetStat: "energy", restoreAmount: 50, stackLimit: 1 },
+      { id: "medkit", targetStat: "health", restoreAmount: 25, stackLimit: 1 },
+      { id: "largeMedkit", targetStat: "health", restoreAmount: 50, stackLimit: 1 },
+    ],
+  );
+  for (const difficulty of ["none", "few", "medium", "many"]) {
+    const almond = result.configs.find(({ id }) => id === "almondWater");
+    const superAlmond = result.configs.find(({ id }) => id === "superAlmondWater");
+    const medkit = result.configs.find(({ id }) => id === "medkit");
+    const largeMedkit = result.configs.find(({ id }) => id === "largeMedkit");
+    assert.ok(
+      Math.abs(
+        superAlmond.spawnChanceByDifficulty[difficulty] -
+          almond.spawnChanceByDifficulty[difficulty] * 0.2,
+      ) < 1e-12,
+    );
+    assert.ok(
+      Math.abs(
+        largeMedkit.spawnChanceByDifficulty[difficulty] -
+          medkit.spawnChanceByDifficulty[difficulty] * 0.2,
+      ) < 1e-12,
+    );
+  }
+  assert.equal(result.easyTotal, 0.0114);
+  assert.equal(result.hardTotal, 0.0057);
+});
+
+test("world item generation is deterministic, excludes blocked tiles, and keeps a bounded cache", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      state.seed = "deterministic-items";
+      state.seedHash = hashText(state.seed);
+      state.enemyDensity = "few";
+      const originalClear = itemTileIsClear;
+      itemTileIsClear = () => true;
+      let first = null;
+      for (let y = -80; y <= 80 && !first; y += 1) {
+        for (let x = -80; x <= 80 && !first; x += 1) {
+          first = createGeneratedItemForTile(x, y);
+        }
+      }
+      const repeated = createGeneratedItemForTile(first.tileX, first.tileY);
+      itemTileIsClear = () => false;
+      const blocked = createGeneratedItemForTile(first.tileX, first.tileY);
+      itemTileIsClear = originalClear;
+      const originalChunkFactory = createItemChunk;
+      createItemChunk = (chunkX, chunkY) => ({
+        chunkX,
+        chunkY,
+        items: [],
+        itemsByTile: new Map(),
+      });
+      state.itemChunkCache.clear();
+      for (let index = 0; index < 300; index += 1) {
+        getItemChunk(index, 0);
+      }
+      const cacheSize = state.itemChunkCache.size;
+      createItemChunk = originalChunkFactory;
+      return JSON.stringify({ first, repeated, blocked, cacheSize });
+    })()`),
+  );
+
+  assert.ok(result.first);
+  assert.deepEqual(result.repeated, result.first);
+  assert.equal(result.blocked, null);
+  assert.equal(result.cacheSize, 256);
+});
+
+test("four-slot inventory blocks overflow, preserves full-stat items, and ration clears fatigue", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      resetItemsAndInventory();
+      const additions = Array.from({ length: 5 }, () =>
+        addItemToInventory("medkit"),
+      );
+      state.health = 100;
+      const fullUse = useInventorySlot(0);
+      const countAfterFullUse = state.inventory.filter(Boolean).length;
+      state.health = 80;
+      const healed = useInventorySlot(0);
+      const healthAfterUse = state.health;
+      resetItemsAndInventory();
+      addItemToInventory("royalRation");
+      state.energy = 0;
+      setEnergyExhausted(true);
+      const rationUsed = useInventorySlot(0);
+      return JSON.stringify({
+        additions,
+        countAfterFullUse,
+        fullUse,
+        healed,
+        healthAfterUse,
+        rationUsed,
+        energy: state.energy,
+        exhausted: state.energyExhausted,
+      });
+    })()`),
+  );
+
+  assert.deepEqual(result.additions, [true, true, true, true, false]);
+  assert.equal(result.fullUse, false);
+  assert.equal(result.countAfterFullUse, 4);
+  assert.equal(result.healed, true);
+  assert.equal(result.healthAfterUse, 100);
+  assert.equal(result.rationUsed, true);
+  assert.equal(result.energy, 50);
+  assert.equal(result.exhausted, false);
+});
+
+test("dropped inventory items can be picked up again and reset clears session item state", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      resetItemsAndInventory();
+      state.playerDead = false;
+      state.playerEscaped = false;
+      state.playerX = 1.5;
+      state.playerY = 2.5;
+      state.perspectiveMode = true;
+      addItemToInventory("almondWater");
+      const originalDropPosition = findItemDropPosition;
+      findItemDropPosition = () => ({ x: 1.5, y: 2.5 });
+      const dropped = dropInventorySlot(0);
+      const groundItem = [...state.droppedItems.values()][0];
+      const picked = pickupGroundItem(groundItem);
+      const inventoryAfterPickup = state.inventory.filter(Boolean).length;
+      findItemDropPosition = originalDropPosition;
+      state.collectedItemIds.add("generated:test");
+      resetItemsAndInventory();
+      return JSON.stringify({
+        dropped,
+        picked,
+        inventoryAfterPickup,
+        droppedAfterReset: state.droppedItems.size,
+        collectedAfterReset: state.collectedItemIds.size,
+        inventoryAfterReset: state.inventory.filter(Boolean).length,
+      });
+    })()`),
+  );
+
+  assert.equal(result.dropped, true);
+  assert.equal(result.picked, "picked");
+  assert.equal(result.inventoryAfterPickup, 1);
+  assert.equal(result.droppedAfterReset, 0);
+  assert.equal(result.collectedAfterReset, 0);
+  assert.equal(result.inventoryAfterReset, 0);
+});
+
+test("F interaction honors hovered item, full-bag exit fallback, exit, then nearest item", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      const originals = {
+        hovered: getHoveredPickupItem,
+        nearest: getNearestPickupItem,
+        pickup: pickupGroundItem,
+        onExit: isPlayerOnExit,
+        escape: escapeThroughExit,
+      };
+      const item = { id: "item" };
+      let pickupResult = "picked";
+      let hovered = item;
+      let onExit = true;
+      let picked = 0;
+      let escaped = 0;
+      getHoveredPickupItem = () => hovered;
+      getNearestPickupItem = () => item;
+      pickupGroundItem = () => {
+        picked += 1;
+        return pickupResult;
+      };
+      isPlayerOnExit = () => onExit;
+      escapeThroughExit = () => {
+        escaped += 1;
+      };
+      state.playerDead = false;
+      state.playerEscaped = false;
+      interactWithWorld();
+      const hoveredPickup = { picked, escaped };
+      picked = 0;
+      escaped = 0;
+      pickupResult = "full";
+      interactWithWorld();
+      const fullExitFallback = { picked, escaped };
+      picked = 0;
+      escaped = 0;
+      hovered = null;
+      interactWithWorld();
+      const exitBeforeNearest = { picked, escaped };
+      picked = 0;
+      escaped = 0;
+      onExit = false;
+      interactWithWorld();
+      const nearestPickup = { picked, escaped };
+      getHoveredPickupItem = originals.hovered;
+      getNearestPickupItem = originals.nearest;
+      pickupGroundItem = originals.pickup;
+      isPlayerOnExit = originals.onExit;
+      escapeThroughExit = originals.escape;
+      return JSON.stringify({
+        hoveredPickup,
+        fullExitFallback,
+        exitBeforeNearest,
+        nearestPickup,
+      });
+    })()`),
+  );
+
+  assert.deepEqual(result.hoveredPickup, { picked: 1, escaped: 0 });
+  assert.deepEqual(result.fullExitFallback, { picked: 1, escaped: 1 });
+  assert.deepEqual(result.exitBeforeNearest, { picked: 0, escaped: 1 });
+  assert.deepEqual(result.nearestPickup, { picked: 1, escaped: 0 });
+});
+
+test("E inventory stays non-modal, right click opens the menu, and Escape closes in order", () => {
+  const runtime = createRuntime();
+  const press = (key) =>
+    runtime.run(
+      `handleGameKeyDown({ key: ${JSON.stringify(key)}, target: {}, preventDefault() {} })`,
+    );
+  runtime.run("state.playerDead = false; state.playerEscaped = false;");
+  press("E");
+  assert.equal(runtime.run("state.inventoryOpen"), true);
+  press("w");
+  assert.equal(runtime.run('state.movingDirections.has("north")'), true);
+  runtime.run('addItemToInventory("medkit")');
+  runtime.inventorySlotElements[0].dispatch("contextmenu", {
+    clientX: 200,
+    clientY: 120,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(runtime.run("state.inventoryContextSlot"), 0);
+  press("Escape");
+  assert.equal(runtime.run("state.inventoryContextSlot"), null);
+  assert.equal(runtime.run("state.inventoryOpen"), true);
+  press("Escape");
+  assert.equal(runtime.run("state.inventoryOpen"), false);
+});
+
+test("HUD text and bars track true values while glowing items draw a yellow radial glow", () => {
+  const runtime = createRuntime();
+  runtime.run(`(() => {
+    state.health = 64.4;
+    state.sanity = 31.6;
+    state.energy = 82.2;
+    syncVitalsHud();
+    state.width = 400;
+    state.height = 300;
+    state.zoom = 30;
+    state.cameraX = 0.5;
+    state.cameraY = 0.5;
+    state.perspectiveMode = true;
+    const item = {
+      id: "glow",
+      configId: "superAlmondWater",
+      x: 0.5,
+      y: 0.5,
+      source: "dropped",
+    };
+    state.droppedItems.set(item.id, item);
+    drawGroundItem(item);
+  })()`);
+
+  assert.equal(runtime.elements["#healthValue"].textContent, "64 / 100");
+  assert.equal(runtime.elements["#sanityValue"].textContent, "32 / 100");
+  assert.equal(runtime.elements["#energyValue"].textContent, "82 / 100");
+  assert.equal(runtime.elements["#healthBar"].style.width, "64.4%");
+  assert.equal(
+    runtime.elements["#healthProgress"].getAttribute("aria-valuenow"),
+    "64.4",
+  );
+  assert.ok(
+    runtime.drawingCommands.some(
+      ({ operation }) => operation === "createRadialGradient",
+    ),
+  );
+  assert.ok(
+    runtime.drawingCommands.some(
+      ({ operation, property, value }) =>
+        operation === "set" && property === "fillStyle" && value === "#3188ff",
+    ),
+  );
 });

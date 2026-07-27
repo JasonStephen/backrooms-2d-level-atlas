@@ -8,7 +8,7 @@
       content="可无限延展的 Level 0 后室地图生成器。"
     />
     <title>Level 0 Atlas</title>
-    <link rel="stylesheet" href="styles.css?v=failure-impact-v20" />
+    <link rel="stylesheet" href="styles.css?v=survival-inventory-v1" />
   </head>
   <body>
     <div class="app-shell">
@@ -43,9 +43,72 @@
           <canvas id="fogCanvas" aria-hidden="true"></canvas>
           <canvas id="noiseCanvas" aria-hidden="true"></canvas>
 
-          <div class="map-readout" aria-live="polite">
-            <span id="coordinateReadout">X +0000 / Y +0000</span>
-            <span id="nearbyReadout">0 WALL SEGMENTS</span>
+          <div id="hud-stack" class="hud-stack">
+            <section
+              id="vitalsHud"
+              class="vitals-hud"
+              aria-label="玩家状态"
+              data-i18n-aria-label="playerVitals"
+            >
+              <div class="vital-row vital-row-health">
+                <div class="vital-heading">
+                  <span data-i18n="health">生命</span>
+                  <output id="healthValue">100 / 100</output>
+                </div>
+                <div
+                  id="healthProgress"
+                  class="vital-progress"
+                  role="progressbar"
+                  aria-label="生命"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="100"
+                >
+                  <span id="healthBar" class="vital-bar"></span>
+                </div>
+              </div>
+
+              <div class="vital-row vital-row-sanity">
+                <div class="vital-heading">
+                  <span data-i18n="sanity">理智</span>
+                  <output id="sanityValue">100 / 100</output>
+                </div>
+                <div
+                  id="sanityProgress"
+                  class="vital-progress"
+                  role="progressbar"
+                  aria-label="理智"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="100"
+                >
+                  <span id="sanityBar" class="vital-bar"></span>
+                </div>
+              </div>
+
+              <div class="vital-row vital-row-energy">
+                <div class="vital-heading">
+                  <span data-i18n="energy">能量</span>
+                  <output id="energyValue">100 / 100</output>
+                </div>
+                <div
+                  id="energyProgress"
+                  class="vital-progress"
+                  role="progressbar"
+                  aria-label="能量"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="100"
+                >
+                  <span id="energyBar" class="vital-bar"></span>
+                </div>
+              </div>
+            </section>
+
+            <div class="map-readout" aria-live="polite">
+              <span id="coordinateReadout">X +0000 / Y +0000</span>
+              <span id="nearbyReadout">0 WALL SEGMENTS</span>
+            </div>
           </div>
           <div id="hoverReadout" class="hover-readout" hidden>
             <span id="hoverZoneLabel">--</span>
@@ -60,6 +123,82 @@
             />
             <span class="vision-toggle-track" aria-hidden="true"></span>
           </label>
+
+          <section
+            id="inventoryPanel"
+            class="inventory-panel"
+            role="dialog"
+            aria-modal="false"
+            aria-labelledby="inventoryTitle"
+            hidden
+          >
+            <header class="inventory-header">
+              <div>
+                <p class="inventory-kicker" data-i18n="inventoryCapacity">4 SLOTS</p>
+                <h2 id="inventoryTitle" data-i18n="inventory">背包</h2>
+              </div>
+              <button
+                type="button"
+                id="inventoryCloseButton"
+                class="inventory-close-button"
+                aria-label="关闭背包"
+                title="关闭背包"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </header>
+            <p class="inventory-hint" data-i18n="inventoryHint">右键物品以使用或丢弃</p>
+            <div id="inventorySlots" class="inventory-slots" role="list" aria-label="背包槽位">
+              <button type="button" class="inventory-slot" data-inventory-slot="0" role="listitem" aria-label="背包槽位 1">
+                <span class="inventory-slot-number" aria-hidden="true">1</span>
+              </button>
+              <button type="button" class="inventory-slot" data-inventory-slot="1" role="listitem" aria-label="背包槽位 2">
+                <span class="inventory-slot-number" aria-hidden="true">2</span>
+              </button>
+              <button type="button" class="inventory-slot" data-inventory-slot="2" role="listitem" aria-label="背包槽位 3">
+                <span class="inventory-slot-number" aria-hidden="true">3</span>
+              </button>
+              <button type="button" class="inventory-slot" data-inventory-slot="3" role="listitem" aria-label="背包槽位 4">
+                <span class="inventory-slot-number" aria-hidden="true">4</span>
+              </button>
+            </div>
+          </section>
+
+          <div
+            id="inventoryContextMenu"
+            class="inventory-context-menu"
+            role="menu"
+            aria-label="物品操作"
+            hidden
+          >
+            <button
+              type="button"
+              id="inventoryUseButton"
+              role="menuitem"
+              data-inventory-action="use"
+              data-i18n="useItem"
+            >
+              使用
+            </button>
+            <button
+              type="button"
+              id="inventoryDropButton"
+              role="menuitem"
+              data-inventory-action="drop"
+              data-i18n="dropItem"
+            >
+              丢弃
+            </button>
+          </div>
+
+          <div
+            id="interactionToast"
+            class="interaction-toast"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            hidden
+          ></div>
 
           <div class="move-pad" aria-label="移动控制">
             <button type="button" class="move-button north" data-move="north" aria-label="向上移动" title="向上移动">^</button>
@@ -137,6 +276,10 @@
               <div>
                 <dt data-i18n="viewport">VIEWPORT</dt>
                 <dd id="viewportReadout">0 x 0 tiles</dd>
+              </div>
+              <div>
+                <dt data-i18n="nearestExit">NEAREST EXIT</dt>
+                <dd id="nearestExitReadout">--</dd>
               </div>
             </dl>
           </section>
@@ -258,6 +401,13 @@
                   <option value="many" data-i18n="enemyMany">MANY</option>
                 </select>
               </label>
+              <label class="setting-field" for="exitGuidanceToggle">
+                <span data-i18n="exitGuidance">EXIT GUIDANCE</span>
+                <span class="sound-toggle-control">
+                  <input id="exitGuidanceToggle" type="checkbox" />
+                  <output id="exitGuidanceValue" data-i18n="soundOff">OFF</output>
+                </span>
+              </label>
               <label class="setting-field" for="chunkSizeSelect">
                 <span data-i18n="cellBlock">CELL BLOCK</span>
                 <select id="chunkSizeSelect" name="chunkSize">
@@ -374,6 +524,25 @@
       </div>
     </section>
 
-    <script src="app.js?v=failure-screen-v26"></script>
+    <section
+      id="successOverlay"
+      class="success-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="successTitle"
+      aria-describedby="successMessage"
+      hidden
+    >
+      <div class="success-dialog">
+        <p class="success-kicker" data-i18n="successKicker">EXIT REACHED</p>
+        <h2 id="successTitle" data-i18n="successTitle">YOU ESCAPED</h2>
+        <p id="successMessage" data-i18n="successMessage">You found a way out of Level 0.</p>
+        <button type="button" id="successRestartButton" class="success-restart" data-i18n="restart">
+          RESTART
+        </button>
+      </div>
+    </section>
+
+    <script src="app.js?v=survival-inventory-v1"></script>
   </body>
 </html>

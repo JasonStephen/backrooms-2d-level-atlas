@@ -52,6 +52,14 @@ const PLAYER_MAX_SPEED = 3.4;
 const PLAYER_ACCELERATION = 16;
 const PLAYER_DECELERATION = 22;
 const MAX_COLLISION_STEP = 0.07;
+const PLAYER_STAT_MAX = 100;
+const ENERGY_EXHAUSTION_RECOVERY_THRESHOLD = 20;
+const ENERGY_CHANGE_PER_SECOND = {
+  sprint: -10,
+  walk: 5,
+  crouch: 7.5,
+  stationary: 10,
+};
 const MOVEMENT_PROFILES = {
   crouch: {
     speedMultiplier: 0.5,
@@ -97,11 +105,17 @@ const ENTITY_RADIUS = 0.2;
 const ENTITY_VISION_RADIUS = 4.5;
 const ENTITY_VISION_HALF_ANGLE = Math.PI / 6;
 const ENTITY_VISION_RAY_COUNT = 33;
-const ENTITY_DIRECT_CHASE_HEARING_THRESHOLD = 0.1;
+const RED_ENTITY_HEARING_MULTIPLIER = 0.72;
+const PURPLE_ENTITY_HEARING_MULTIPLIER = 1.45;
+const ENTITY_DIRECT_CHASE_HEARING_THRESHOLD = 0.12;
 const ENTITY_PERCEPTION_INTERVAL = 110;
 const ENTITY_PATH_INTERVAL = 260;
 const ENTITY_MAX_PATH_DISTANCE = 18;
+const ENTITY_MAX_PATH_EXPANSIONS = 700;
+const ENTITY_PURSUIT_MAX_PATH_DISTANCE = 36;
+const ENTITY_PURSUIT_MAX_PATH_EXPANSIONS = 1800;
 const ENTITY_CAPTURE_DISTANCE = 0.42;
+const PLAYER_INVULNERABILITY_DURATION = 1000;
 const ENTITY_CHASE_MEMORY = 1300;
 const ENTITY_SEARCH_DURATION = 8000;
 const ENTITY_SPEEDS = {
@@ -110,21 +124,162 @@ const ENTITY_SPEEDS = {
   search: 1.65,
   chase: 3.9,
 };
+const PURPLE_ENTITY_SPEED = 2.4;
 const ENEMY_SPAWN_ATTEMPTS = {
   none: 0,
   few: 1,
-  medium: 2,
-  many: 6,
+  medium: 1,
+  many: 2,
 };
 const ENEMY_MIN_SPAWN_CHUNK_DISTANCE = {
   none: Infinity,
   few: 5,
-  medium: 4,
+  medium: 5,
+  many: 4,
+};
+const EASY_DIFFICULTY_CHASE_SPEED_MULTIPLIER = 0.67;
+const ENTITY_SPAWN_CHUNK_RADIUS = 1;
+const ENTITY_SAFE_CHUNK_RADIUS = 0;
+const MAX_ACTIVE_ENTITIES = 24;
+const PURPLE_ENTITY_SPAWN_CHANCE = 0.35;
+const ENEMY_COMBAT_CONFIG = {
+  red: {
+    damage: 25,
+    rangeSanityDrain: 0.2,
+    chaseSanityDrain: 2,
+    sanityRadius: 6,
+  },
+  purple: {
+    damage: 50,
+    rangeSanityDrain: 0.2,
+    chaseSanityDrain: 1,
+    sanityRadius: 6,
+  },
+};
+const DAMAGE_MULTIPLIER_BY_DIFFICULTY = {
+  none: 1,
+  few: 1,
+  medium: 1.25,
+  many: 1.5,
+};
+const SANITY_MULTIPLIER_BY_DIFFICULTY = {
+  none: 1,
+  few: 1,
+  medium: 1.25,
+  many: 1.5,
+};
+const PLAYER_SPAWN_LIMIT = 100;
+const PLAYER_SPAWN_ATTEMPTS = 320;
+const EXIT_MIN_ORIGIN_DISTANCE = 200;
+const EXIT_GRID_SPACING = 70;
+const EXIT_GRID_JITTER = 10;
+const EXIT_CANDIDATE_ATTEMPTS = 96;
+const MAX_CACHED_EXITS = 256;
+const EXIT_NEAREST_SEARCH_CELL_RADIUS = 5;
+const EXIT_DENSITY_MULTIPLIER = {
+  none: 3,
+  few: 2,
+  medium: 1,
   many: 1,
 };
-const ENTITY_SPAWN_CHUNK_RADIUS = 2;
-const ENTITY_SAFE_CHUNK_RADIUS = 1;
-const MAX_ACTIVE_ENTITIES = 24;
+const EXIT_LAYER_OFFSETS = [
+  { x: 0, y: 0 },
+  { x: 24, y: 24 },
+  { x: -24, y: 24 },
+];
+const INVENTORY_CAPACITY = 4;
+const ITEM_PICKUP_RADIUS = 0.75;
+const ITEM_POINTER_HIT_RADIUS = 0.34;
+const ITEM_GROUND_CLEARANCE_RADIUS = 0.18;
+const ITEM_DROP_MIN_SEPARATION = 0.38;
+const ITEM_DROP_SEARCH_RADIUS = 4;
+const MAX_CACHED_ITEM_CHUNKS = 256;
+const INTERACTION_TOAST_DURATION = 1800;
+const ITEM_CONFIGS = [
+  {
+    id: "almondWater",
+    nameKey: "itemAlmondWater",
+    targetStat: "sanity",
+    restoreAmount: 25,
+    color: "#3188ff",
+    glowColor: null,
+    size: 0.34,
+    stackLimit: 1,
+    spawnChanceByDifficulty: {
+      none: 0.004,
+      few: 0.004,
+      medium: 0.002,
+      many: 0.002,
+    },
+  },
+  {
+    id: "superAlmondWater",
+    nameKey: "itemSuperAlmondWater",
+    targetStat: "sanity",
+    restoreAmount: 50,
+    color: "#3188ff",
+    glowColor: "#ffd75a",
+    size: 0.38,
+    stackLimit: 1,
+    spawnChanceByDifficulty: {
+      none: 0.0008,
+      few: 0.0008,
+      medium: 0.0004,
+      many: 0.0004,
+    },
+  },
+  {
+    id: "royalRation",
+    nameKey: "itemRoyalRation",
+    targetStat: "energy",
+    restoreAmount: 50,
+    color: "#f28b32",
+    glowColor: null,
+    size: 0.36,
+    stackLimit: 1,
+    spawnChanceByDifficulty: {
+      none: 0.003,
+      few: 0.003,
+      medium: 0.0015,
+      many: 0.0015,
+    },
+  },
+  {
+    id: "medkit",
+    nameKey: "itemMedkit",
+    targetStat: "health",
+    restoreAmount: 25,
+    color: "#ff69ad",
+    glowColor: null,
+    size: 0.36,
+    stackLimit: 1,
+    spawnChanceByDifficulty: {
+      none: 0.003,
+      few: 0.003,
+      medium: 0.0015,
+      many: 0.0015,
+    },
+  },
+  {
+    id: "largeMedkit",
+    nameKey: "itemLargeMedkit",
+    targetStat: "health",
+    restoreAmount: 50,
+    color: "#ff69ad",
+    glowColor: "#ffd75a",
+    size: 0.4,
+    stackLimit: 1,
+    spawnChanceByDifficulty: {
+      none: 0.0006,
+      few: 0.0006,
+      medium: 0.0003,
+      many: 0.0003,
+    },
+  },
+];
+const ITEM_CONFIG_BY_ID = Object.fromEntries(
+  ITEM_CONFIGS.map((config) => [config.id, config]),
+);
 
 const ZONE_LABELS = {
   office: { en: "OFFICE GRID", zh: "办公室网格" },
@@ -167,15 +322,52 @@ const I18N = {
     soundOn: "ON",
     soundOff: "OFF",
     soundVolume: "SOUND VOLUME",
-    enemyDensity: "ENEMY DIFFICULTY",
-    enemyNone: "NONE",
-    enemyFew: "FEW",
-    enemyMedium: "MEDIUM",
-    enemyMany: "MANY",
+    enemyDensity: "GAME DIFFICULTY",
+    enemyNone: "PEACEFUL",
+    enemyFew: "EASY",
+    enemyMedium: "NORMAL",
+    enemyMany: "HARD",
     failureKicker: "CONNECTION LOST",
     failureTitle: "YOU FAILED",
     failureMessage: "The entity found you.",
+    failureHealthMessage: "Your injuries were fatal.",
+    failureSanityMessage: "Your sanity has collapsed.",
     restart: "RESTART",
+    exitPrompt: "PRESS F TO ESCAPE",
+    pickupPrompt: "PRESS F TO PICK UP",
+    health: "HEALTH",
+    sanity: "SANITY",
+    energy: "ENERGY",
+    healthLabel: "HEALTH",
+    sanityLabel: "SANITY",
+    energyLabel: "ENERGY",
+    inventory: "INVENTORY",
+    inventoryTitle: "INVENTORY",
+    inventoryCapacity: "4 SLOTS",
+    inventoryHint: "E TO CLOSE · RIGHT-CLICK AN ITEM",
+    inventoryEmptySlot: "EMPTY",
+    inventoryUse: "USE",
+    inventoryDrop: "DROP",
+    useItem: "USE",
+    dropItem: "DROP",
+    inventoryClose: "CLOSE",
+    playerVitals: "PLAYER VITALS",
+    inventoryFull: "INVENTORY FULL",
+    itemPickedUp: "PICKED UP",
+    itemUsed: "USED",
+    itemDropped: "DROPPED",
+    itemDropFailed: "NO CLEAR SPACE TO DROP THIS ITEM",
+    itemStatFull: "THAT STAT IS ALREADY FULL",
+    itemAlmondWater: "ALMOND WATER",
+    itemSuperAlmondWater: "SUPER ALMOND WATER",
+    itemRoyalRation: "ROYAL RATION",
+    itemMedkit: "MEDKIT",
+    itemLargeMedkit: "LARGE MEDKIT",
+    nearestExit: "NEAREST EXIT",
+    exitGuidance: "EXIT GUIDANCE",
+    successKicker: "EXIT REACHED",
+    successTitle: "YOU ESCAPED",
+    successMessage: "You found a way out of Level 0.",
     noiseTiles: "tiles",
     wallHits: "wall hits",
     echoes: "echoes",
@@ -239,15 +431,52 @@ const I18N = {
     soundOn: "开启",
     soundOff: "关闭",
     soundVolume: "音量",
-    enemyDensity: "敌人难度",
-    enemyNone: "无",
-    enemyFew: "少",
-    enemyMedium: "中",
-    enemyMany: "多",
+    enemyDensity: "游戏难度",
+    enemyNone: "和平",
+    enemyFew: "简单",
+    enemyMedium: "普通",
+    enemyMany: "困难",
     failureKicker: "连接已中断",
     failureTitle: "你已失败",
     failureMessage: "实体已经找到你了。",
+    failureHealthMessage: "你因伤势过重而死亡。",
+    failureSanityMessage: "你的理智已经崩溃。",
     restart: "重新开始",
+    exitPrompt: "按 F 键逃离",
+    pickupPrompt: "按 F 键拾取",
+    health: "生命",
+    sanity: "理智",
+    energy: "能量",
+    healthLabel: "生命",
+    sanityLabel: "理智",
+    energyLabel: "能量",
+    inventory: "背包",
+    inventoryTitle: "背包",
+    inventoryCapacity: "4 格",
+    inventoryHint: "按 E 关闭 · 右键点击物品",
+    inventoryEmptySlot: "空",
+    inventoryUse: "使用",
+    inventoryDrop: "丢弃",
+    useItem: "使用",
+    dropItem: "丢弃",
+    inventoryClose: "关闭",
+    playerVitals: "玩家状态",
+    inventoryFull: "背包已满",
+    itemPickedUp: "已拾取",
+    itemUsed: "已使用",
+    itemDropped: "已丢弃",
+    itemDropFailed: "附近没有可丢弃物品的位置",
+    itemStatFull: "对应属性已经满了",
+    itemAlmondWater: "杏仁水",
+    itemSuperAlmondWater: "超级杏仁水",
+    itemRoyalRation: "皇家口粮",
+    itemMedkit: "医疗箱",
+    itemLargeMedkit: "大医疗箱",
+    nearestExit: "最近出口",
+    exitGuidance: "出口指引",
+    successKicker: "已抵达出口",
+    successTitle: "你已逃离",
+    successMessage: "你找到了离开 Level 0 的路。",
     noiseTiles: "格",
     wallHits: "次墙体",
     echoes: "次反射",
@@ -309,6 +538,7 @@ const zoneReadout = document.querySelector("#zoneReadout");
 const hoverZoneReadout = document.querySelector("#hoverZoneReadout");
 const zoomReadout = document.querySelector("#zoomReadout");
 const viewportReadout = document.querySelector("#viewportReadout");
+const nearestExitReadout = document.querySelector("#nearestExitReadout");
 const regionReadout = document.querySelector("#regionReadout");
 const wallStatsReadout = document.querySelector("#wallStatsReadout");
 const performanceReadout = document.querySelector("#performanceReadout");
@@ -329,8 +559,13 @@ const audioToggleReadout = document.querySelector("#audioToggleValue");
 const audioVolumeInput = document.querySelector("#audioVolumeInput");
 const audioVolumeReadout = document.querySelector("#audioVolumeValue");
 const enemyDensitySelect = document.querySelector("#enemyDensitySelect");
+const exitGuidanceToggle = document.querySelector("#exitGuidanceToggle");
+const exitGuidanceReadout = document.querySelector("#exitGuidanceValue");
 const failureOverlay = document.querySelector("#failureOverlay");
+const failureMessageElement = document.querySelector("#failureMessage");
 const failureRestartButton = document.querySelector("#failureRestartButton");
+const successOverlay = document.querySelector("#successOverlay");
+const successRestartButton = document.querySelector("#successRestartButton");
 const chunkSizeSelect = document.querySelector("#chunkSizeSelect");
 const biomeProbabilityInputs = Object.fromEntries(
   BIOME_TYPES.map((type) => [
@@ -356,6 +591,28 @@ const biomeSizeReadouts = Object.fromEntries(
 const languageSelect = document.querySelector("#languageSelect");
 const movementReadout = document.querySelector("#movementReadout");
 const noiseReadout = document.querySelector("#noiseReadout");
+const vitalHudElements = {
+  health: {
+    value: document.querySelector("#healthValue"),
+    bar: document.querySelector("#healthBar"),
+  },
+  sanity: {
+    value: document.querySelector("#sanityValue"),
+    bar: document.querySelector("#sanityBar"),
+  },
+  energy: {
+    value: document.querySelector("#energyValue"),
+    bar: document.querySelector("#energyBar"),
+  },
+};
+const inventoryPanel = document.querySelector("#inventoryPanel");
+const inventoryCloseButton = document.querySelector("#inventoryCloseButton");
+const inventorySlots = document.querySelector("#inventorySlots");
+const inventorySlotElements = document.querySelectorAll("[data-inventory-slot]");
+const inventoryContextMenu = document.querySelector("#inventoryContextMenu");
+const inventoryUseButton = document.querySelector("#inventoryUseButton");
+const inventoryDropButton = document.querySelector("#inventoryDropButton");
+const interactionToast = document.querySelector("#interactionToast");
 
 const state = {
   seed: seedInput.value.trim(),
@@ -394,6 +651,15 @@ const state = {
   playerVelocityY: 0,
   crouching: false,
   sprinting: false,
+  health: PLAYER_STAT_MAX,
+  sanity: PLAYER_STAT_MAX,
+  energy: PLAYER_STAT_MAX,
+  playerDead: false,
+  deathCause: null,
+  energyExhausted: false,
+  playerInvulnerableUntil: 0,
+  playerMovementDistance: 0,
+  playerMovementMode: "walk",
   movementNoiseDistance: 0,
   noiseLastEvent: null,
   noiseEvents: [],
@@ -434,7 +700,25 @@ const state = {
   entityLastTimestamp: 0,
   entitySpawnSequence: 0,
   activeEntityChunks: new Map(),
-  playerCaught: false,
+  playerEscaped: false,
+  exitGuidance: exitGuidanceToggle.checked,
+  sessionNonce: "",
+  exitCache: new Map(),
+  itemChunkCache: new Map(),
+  collectedItemIds: new Set(),
+  droppedItems: new Map(),
+  droppedItemSequence: 0,
+  inventory: Array(INVENTORY_CAPACITY).fill(null),
+  inventoryOpen: false,
+  inventoryContextSlot: null,
+  hoveredGroundItem: null,
+  pointerScreenX: 0,
+  pointerScreenY: 0,
+  pointerInsideCanvas: false,
+  interactionToastKey: null,
+  interactionToastItemId: null,
+  interactionToastUntil: 0,
+  interactionToastTimer: 0,
 };
 
 function hashText(value) {
@@ -714,6 +998,479 @@ function t(key) {
   return I18N[state.language][key] ?? I18N.en[key] ?? key;
 }
 
+function syncVitalsHud() {
+  for (const stat of ["health", "sanity", "energy"]) {
+    const elements = vitalHudElements[stat];
+    if (!elements?.value || !elements?.bar) {
+      continue;
+    }
+
+    const value = clamp(Number(state[stat]) || 0, 0, PLAYER_STAT_MAX);
+    const ariaValue = Math.round(value * 10) / 10;
+    elements.value.textContent = `${Math.round(value)} / ${PLAYER_STAT_MAX}`;
+    elements.bar.style.width = `${(value / PLAYER_STAT_MAX) * 100}%`;
+    elements.bar.setAttribute("aria-valuenow", String(ariaValue));
+    elements.bar.parentElement?.setAttribute("aria-valuenow", String(ariaValue));
+  }
+}
+
+function syncFailureMessage() {
+  if (!failureMessageElement) {
+    return;
+  }
+
+  const messageKey = state.playerDead
+    ? state.deathCause === "sanity"
+      ? "failureSanityMessage"
+      : "failureHealthMessage"
+    : "failureMessage";
+  failureMessageElement.textContent = t(messageKey);
+}
+
+function limitPlayerVelocityToWalkSpeed() {
+  const speed = Math.hypot(state.playerVelocityX, state.playerVelocityY);
+  if (speed <= PLAYER_MAX_SPEED) {
+    return;
+  }
+
+  const scale = PLAYER_MAX_SPEED / speed;
+  state.playerVelocityX *= scale;
+  state.playerVelocityY *= scale;
+}
+
+function setEnergyExhausted(exhausted) {
+  state.energyExhausted = Boolean(exhausted);
+  if (state.energyExhausted) {
+    limitPlayerVelocityToWalkSpeed();
+  }
+}
+
+function resetPlayerVitals() {
+  state.health = PLAYER_STAT_MAX;
+  state.sanity = PLAYER_STAT_MAX;
+  state.energy = PLAYER_STAT_MAX;
+  state.playerDead = false;
+  state.deathCause = null;
+  state.energyExhausted = false;
+  state.playerInvulnerableUntil = 0;
+  state.playerMovementDistance = 0;
+  state.playerMovementMode = "walk";
+  syncVitalsHud();
+  syncFailureMessage();
+}
+
+function killPlayer(cause) {
+  if (
+    state.playerDead ||
+    state.playerEscaped ||
+    (cause !== "health" && cause !== "sanity")
+  ) {
+    return false;
+  }
+
+  state[cause] = 0;
+  state.playerDead = true;
+  state.deathCause = cause;
+  state.playerMovementDistance = 0;
+  syncVitalsHud();
+  showFailureScreen();
+  return true;
+}
+
+function adjustPlayerStat(stat, amount) {
+  if (!(stat in vitalHudElements) || !Number.isFinite(amount) || amount === 0) {
+    return false;
+  }
+
+  const previousValue = state[stat];
+  const nextValue = clamp(previousValue + amount, 0, PLAYER_STAT_MAX);
+  if (nextValue === previousValue) {
+    return false;
+  }
+
+  state[stat] = nextValue;
+  if (stat === "energy") {
+    if (nextValue <= 0) {
+      setEnergyExhausted(true);
+    } else if (
+      state.energyExhausted &&
+      nextValue >= ENERGY_EXHAUSTION_RECOVERY_THRESHOLD
+    ) {
+      setEnergyExhausted(false);
+    }
+  }
+
+  syncVitalsHud();
+  if ((stat === "health" || stat === "sanity") && nextValue <= 0) {
+    killPlayer(stat);
+  }
+  return true;
+}
+
+function restorePlayerStat(stat, amount) {
+  if (state.playerDead || !Number.isFinite(amount) || amount <= 0) {
+    return false;
+  }
+
+  return adjustPlayerStat(stat, amount);
+}
+
+function getItemConfig(itemOrId) {
+  const configId =
+    typeof itemOrId === "string"
+      ? itemOrId
+      : itemOrId?.configId ?? itemOrId?.itemId ?? itemOrId?.id;
+  return ITEM_CONFIG_BY_ID[configId] ?? null;
+}
+
+function itemDisplayName(itemOrId) {
+  const config = getItemConfig(itemOrId);
+  return config ? t(config.nameKey) : "";
+}
+
+function interactionMessage(key, itemId = null) {
+  const name = itemId ? itemDisplayName(itemId) : "";
+  if (!name) {
+    return t(key);
+  }
+  return state.language === "zh"
+    ? `${t(key)}：${name}`
+    : `${t(key)}: ${name}`;
+}
+
+function clearInteractionToast() {
+  if (state.interactionToastTimer && typeof window.clearTimeout === "function") {
+    window.clearTimeout(state.interactionToastTimer);
+  }
+  state.interactionToastTimer = 0;
+  state.interactionToastKey = null;
+  state.interactionToastItemId = null;
+  state.interactionToastUntil = 0;
+  if (interactionToast) {
+    interactionToast.hidden = true;
+    interactionToast.textContent = "";
+  }
+}
+
+function syncInteractionToast() {
+  if (!interactionToast) {
+    return;
+  }
+  if (
+    !state.interactionToastKey ||
+    (state.interactionToastUntil > 0 &&
+      performance.now() >= state.interactionToastUntil)
+  ) {
+    clearInteractionToast();
+    return;
+  }
+  interactionToast.textContent = interactionMessage(
+    state.interactionToastKey,
+    state.interactionToastItemId,
+  );
+  interactionToast.classList?.remove?.("is-error");
+  interactionToast.classList?.remove?.("is-success");
+  if (
+    state.interactionToastKey === "inventoryFull" ||
+    state.interactionToastKey === "itemDropFailed" ||
+    state.interactionToastKey === "itemStatFull"
+  ) {
+    interactionToast.classList?.add?.("is-error");
+  } else {
+    interactionToast.classList?.add?.("is-success");
+  }
+  interactionToast.hidden = false;
+}
+
+function showInteractionToast(key, itemId = null) {
+  clearInteractionToast();
+  state.interactionToastKey = key;
+  state.interactionToastItemId = itemId;
+  state.interactionToastUntil = performance.now() + INTERACTION_TOAST_DURATION;
+  syncInteractionToast();
+  if (typeof window.setTimeout === "function") {
+    state.interactionToastTimer = window.setTimeout(() => {
+      clearInteractionToast();
+    }, INTERACTION_TOAST_DURATION);
+  }
+}
+
+function inventorySlotIndex(element, fallbackIndex = -1) {
+  const value = Number(element?.dataset?.inventorySlot);
+  return Number.isInteger(value) && value >= 0 && value < INVENTORY_CAPACITY
+    ? value
+    : fallbackIndex;
+}
+
+function canUseInventorySlot(slotIndex) {
+  const entry = state.inventory[slotIndex];
+  const config = getItemConfig(entry);
+  return Boolean(
+    entry &&
+      config &&
+      !state.playerDead &&
+      !state.playerEscaped &&
+      state[config.targetStat] < PLAYER_STAT_MAX,
+  );
+}
+
+function setInventorySlotContent(element, slotIndex, config, quantity = 0) {
+  const text = config
+    ? `${t(config.nameKey)}${quantity > 1 ? ` ×${quantity}` : ""}`
+    : t("inventoryEmptySlot");
+  if (typeof element.replaceChildren !== "function") {
+    element.textContent = text;
+    return;
+  }
+  const number = document.createElement("span");
+  number.className = "inventory-slot-number";
+  number.setAttribute("aria-hidden", "true");
+  number.textContent = String(slotIndex + 1);
+  const name = document.createElement("span");
+  name.className = "inventory-slot-name";
+  name.textContent = config ? t(config.nameKey) : t("inventoryEmptySlot");
+  const children = [number, name];
+  if (config && quantity > 1) {
+    const count = document.createElement("span");
+    count.className = "inventory-slot-count";
+    count.textContent = `×${quantity}`;
+    children.push(count);
+  }
+  element.replaceChildren(...children);
+}
+
+function syncInventoryUi() {
+  if (inventoryPanel) {
+    inventoryPanel.hidden = !state.inventoryOpen;
+    inventoryPanel.setAttribute?.(
+      "aria-hidden",
+      state.inventoryOpen ? "false" : "true",
+    );
+  }
+  inventorySlots?.setAttribute?.(
+    "aria-label",
+    `${t("inventory")} ${state.inventory.filter(Boolean).length}/${INVENTORY_CAPACITY}`,
+  );
+
+  Array.from(inventorySlotElements ?? []).forEach((element, elementIndex) => {
+    const slotIndex = inventorySlotIndex(element, elementIndex);
+    const entry = state.inventory[slotIndex] ?? null;
+    const config = getItemConfig(entry);
+    if (!entry || !config) {
+      setInventorySlotContent(element, slotIndex, null);
+      element.dataset.itemId = "";
+      element.dataset.quantity = "0";
+      element.dataset.itemGlow = "false";
+      element.setAttribute?.("aria-label", t("inventoryEmptySlot"));
+      element.classList?.remove?.("has-item");
+      element.classList?.remove?.("is-glowing");
+      element.style?.setProperty?.("--item-color", "transparent");
+      element.style?.setProperty?.("--item-glow-color", "transparent");
+      return;
+    }
+
+    const quantity = Math.max(1, Number(entry.quantity) || 1);
+    const quantityLabel = quantity > 1 ? ` ×${quantity}` : "";
+    setInventorySlotContent(element, slotIndex, config, quantity);
+    element.dataset.itemId = config.id;
+    element.dataset.quantity = String(quantity);
+    element.dataset.itemGlow = config.glowColor ? "true" : "false";
+    element.setAttribute?.(
+      "aria-label",
+      `${t(config.nameKey)}${quantityLabel}`,
+    );
+    element.classList?.add?.("has-item");
+    if (config.glowColor) {
+      element.classList?.add?.("is-glowing");
+    } else {
+      element.classList?.remove?.("is-glowing");
+    }
+    element.style?.setProperty?.("--item-color", config.color);
+    element.style?.setProperty?.(
+      "--item-glow-color",
+      config.glowColor ?? "transparent",
+    );
+  });
+
+  const contextSlot = state.inventoryContextSlot;
+  const contextEntry =
+    contextSlot === null ? null : state.inventory[contextSlot] ?? null;
+  if (inventoryUseButton) {
+    inventoryUseButton.disabled = !canUseInventorySlot(contextSlot);
+    inventoryUseButton.setAttribute?.(
+      "aria-disabled",
+      inventoryUseButton.disabled ? "true" : "false",
+    );
+  }
+  if (inventoryDropButton) {
+    inventoryDropButton.disabled = !contextEntry;
+  }
+}
+
+function closeInventoryContextMenu() {
+  state.inventoryContextSlot = null;
+  if (inventoryContextMenu) {
+    inventoryContextMenu.hidden = true;
+    inventoryContextMenu.setAttribute?.("aria-hidden", "true");
+  }
+  syncInventoryUi();
+}
+
+function openInventoryContextMenu(slotIndex, clientX = 0, clientY = 0) {
+  if (!state.inventoryOpen || !state.inventory[slotIndex]) {
+    closeInventoryContextMenu();
+    return false;
+  }
+  state.inventoryContextSlot = slotIndex;
+  if (inventoryContextMenu) {
+    const viewportWidth = Number(window.innerWidth) || state.width || 320;
+    const viewportHeight = Number(window.innerHeight) || state.height || 240;
+    inventoryContextMenu.style.left = `${clamp(clientX, 8, viewportWidth - 132)}px`;
+    inventoryContextMenu.style.top = `${clamp(clientY, 8, viewportHeight - 96)}px`;
+    inventoryContextMenu.hidden = false;
+    inventoryContextMenu.setAttribute?.("aria-hidden", "false");
+  }
+  syncInventoryUi();
+  return true;
+}
+
+function setInventoryOpen(open) {
+  const nextOpen = Boolean(open) && !state.playerDead && !state.playerEscaped;
+  state.inventoryOpen = nextOpen;
+  if (!nextOpen) {
+    state.inventoryContextSlot = null;
+    if (inventoryContextMenu) {
+      inventoryContextMenu.hidden = true;
+    }
+  }
+  syncInventoryUi();
+  return state.inventoryOpen;
+}
+
+function toggleInventory() {
+  return setInventoryOpen(!state.inventoryOpen);
+}
+
+function findInventorySpace(configId) {
+  const config = getItemConfig(configId);
+  if (!config) {
+    return null;
+  }
+  for (let index = 0; index < state.inventory.length; index += 1) {
+    const entry = state.inventory[index];
+    if (
+      entry?.configId === config.id &&
+      (Number(entry.quantity) || 1) < config.stackLimit
+    ) {
+      return { index, stack: true };
+    }
+  }
+  const emptyIndex = state.inventory.findIndex((entry) => !entry);
+  return emptyIndex >= 0 ? { index: emptyIndex, stack: false } : null;
+}
+
+function addItemToInventory(itemOrId) {
+  const config = getItemConfig(itemOrId);
+  const space = findInventorySpace(config?.id);
+  if (!config || !space) {
+    return false;
+  }
+  if (space.stack) {
+    state.inventory[space.index].quantity += 1;
+  } else {
+    state.inventory[space.index] = { configId: config.id, quantity: 1 };
+  }
+  syncInventoryUi();
+  return true;
+}
+
+function removeOneInventoryItem(slotIndex) {
+  const entry = state.inventory[slotIndex];
+  if (!entry) {
+    return null;
+  }
+  const configId = entry.configId;
+  if ((Number(entry.quantity) || 1) > 1) {
+    entry.quantity -= 1;
+  } else {
+    state.inventory[slotIndex] = null;
+  }
+  syncInventoryUi();
+  return configId;
+}
+
+function useInventorySlot(slotIndex) {
+  const entry = state.inventory[slotIndex];
+  const config = getItemConfig(entry);
+  if (!entry || !config || state.playerDead || state.playerEscaped) {
+    return false;
+  }
+  if (!canUseInventorySlot(slotIndex)) {
+    showInteractionToast("itemStatFull", config.id);
+    syncInventoryUi();
+    return false;
+  }
+  if (!restorePlayerStat(config.targetStat, config.restoreAmount)) {
+    return false;
+  }
+  removeOneInventoryItem(slotIndex);
+  closeInventoryContextMenu();
+  showInteractionToast("itemUsed", config.id);
+  render();
+  return true;
+}
+
+function useInventoryItem(slotIndex) {
+  return useInventorySlot(slotIndex);
+}
+
+function resetItemsAndInventory() {
+  state.itemChunkCache.clear();
+  state.collectedItemIds.clear();
+  state.droppedItems.clear();
+  state.droppedItemSequence = 0;
+  state.inventory = Array(INVENTORY_CAPACITY).fill(null);
+  state.hoveredGroundItem = null;
+  state.pointerInsideCanvas = false;
+  clearInteractionToast();
+  setInventoryOpen(false);
+}
+
+function recordPlayerMovementSample(distance, mode) {
+  if (!Number.isFinite(distance) || distance <= 0) {
+    return;
+  }
+
+  state.playerMovementDistance += distance;
+  state.playerMovementMode =
+    mode === "sprint" || mode === "crouch" ? mode : "walk";
+}
+
+function updatePlayerEnergy(deltaSeconds) {
+  if (
+    state.playerDead ||
+    state.playerEscaped ||
+    !Number.isFinite(deltaSeconds) ||
+    deltaSeconds <= 0
+  ) {
+    return null;
+  }
+
+  if (state.energy <= 0) {
+    setEnergyExhausted(true);
+  }
+
+  const moved = state.playerMovementDistance > 0.000001;
+  const mode = moved ? state.playerMovementMode : "stationary";
+  state.playerMovementDistance = 0;
+  state.playerMovementMode = "walk";
+  adjustPlayerStat(
+    "energy",
+    ENERGY_CHANGE_PER_SECOND[mode] * deltaSeconds,
+  );
+  return mode;
+}
+
 function zoneLabel(type) {
   return ZONE_LABELS[type][state.language] ?? ZONE_LABELS[type].en;
 }
@@ -740,6 +1497,12 @@ function applyLanguage(nextLanguage) {
   for (const element of document.querySelectorAll("[data-i18n]")) {
     element.textContent = t(element.dataset.i18n);
   }
+  for (const element of document.querySelectorAll("[data-i18n-aria-label]")) {
+    element.setAttribute(
+      "aria-label",
+      t(element.dataset.i18nAriaLabel),
+    );
+  }
 
   languageSelect.setAttribute("aria-label", t("language"));
   perspectiveToggle.setAttribute("aria-label", t("perspective"));
@@ -747,10 +1510,20 @@ function applyLanguage(nextLanguage) {
   customFrameRateInput.setAttribute("aria-label", t("customFrameRate"));
   audioToggle.setAttribute("aria-label", t("sound"));
   audioVolumeInput.setAttribute("aria-label", t("soundVolume"));
+  exitGuidanceToggle.setAttribute("aria-label", t("exitGuidance"));
   failureRestartButton.setAttribute("aria-label", t("restart"));
+  successRestartButton.setAttribute("aria-label", t("restart"));
+  inventoryCloseButton?.setAttribute?.("aria-label", t("inventoryClose"));
+  inventoryUseButton?.setAttribute?.("aria-label", t("inventoryUse"));
+  inventoryDropButton?.setAttribute?.("aria-label", t("inventoryDrop"));
   updateBiomeSliderReadouts();
   updateRenderRateControls();
   updateAudioControls();
+  updateExitGuidanceControl();
+  syncVitalsHud();
+  syncFailureMessage();
+  syncInventoryUi();
+  syncInteractionToast();
 
   if (state.width && state.height) {
     render();
@@ -768,6 +1541,19 @@ function applyAudioSettings() {
   state.audioEnabled = audioToggle.checked;
   state.audioVolume = clamp(Number(audioVolumeInput.value) || 0, 0, 100) / 100;
   updateAudioControls();
+  render();
+}
+
+function updateExitGuidanceControl() {
+  exitGuidanceToggle.checked = state.exitGuidance;
+  exitGuidanceReadout.textContent = t(
+    state.exitGuidance ? "soundOn" : "soundOff",
+  );
+}
+
+function setExitGuidance(enabled) {
+  state.exitGuidance = Boolean(enabled);
+  updateExitGuidanceControl();
   render();
 }
 
@@ -1738,7 +2524,11 @@ function currentMovementProfile() {
     return { mode: "crouch", ...MOVEMENT_PROFILES.crouch };
   }
 
-  if (state.sprinting) {
+  if (
+    state.sprinting &&
+    !state.energyExhausted &&
+    state.energy > 0
+  ) {
     return { mode: "sprint", ...MOVEMENT_PROFILES.sprint };
   }
 
@@ -3635,6 +4425,10 @@ function drawWallsAndColumns(bounds) {
 }
 
 function drawEntityVision(entity) {
+  if (entity.kind === "purple") {
+    return;
+  }
+
   const rays = entity.vision?.rays ?? [];
   if (rays.length < 2) {
     return;
@@ -3687,17 +4481,26 @@ function drawEntity(entity) {
   const facingX = Math.cos(entity.facing) * radius * 0.34;
   const facingY = Math.sin(entity.facing) * radius * 0.34;
 
-  context.fillStyle = "rgba(46, 11, 10, 0.42)";
+  const isPurple = entity.kind === "purple";
+  context.fillStyle = isPurple
+    ? "rgba(28, 10, 54, 0.46)"
+    : "rgba(46, 11, 10, 0.42)";
   context.beginPath();
   context.arc(x + 2, y + 3, radius + 2, 0, Math.PI * 2);
   context.fill();
 
-  context.fillStyle = entity.state === "chase" ? "#f03a31" : "#c8322d";
+  context.fillStyle = isPurple
+    ? entity.state === "chase"
+      ? "#a64dff"
+      : "#7136b9"
+    : entity.state === "chase"
+      ? "#f03a31"
+      : "#c8322d";
   context.beginPath();
   context.arc(x, y, radius, 0, Math.PI * 2);
   context.fill();
 
-  context.fillStyle = "#ffb1a0";
+  context.fillStyle = isPurple ? "#e4bcff" : "#ffb1a0";
   context.beginPath();
   context.arc(x + facingX, y + facingY, Math.max(1.5, radius * 0.24), 0, Math.PI * 2);
   context.fill();
@@ -3705,10 +4508,190 @@ function drawEntity(entity) {
 
 function drawEntityVisions() {
   for (const entity of state.entities) {
-    if (entity.state !== "caught" && isEntityVisibleToPlayer(entity)) {
+    if (isEntityVisibleToPlayer(entity)) {
       drawEntityVision(entity);
     }
   }
+}
+
+function drawExitHighlights(bounds) {
+  for (const exit of getExitsWithinBounds(bounds)) {
+    if (
+      exit.x + 1 < bounds.left ||
+      exit.x > bounds.right ||
+      exit.y + 1 < bounds.top ||
+      exit.y > bounds.bottom
+    ) {
+      continue;
+    }
+
+    const x = toScreenX(exit.x);
+    const y = toScreenY(exit.y);
+    const size = state.zoom * 2;
+    const glow = context.createRadialGradient(
+      x + size / 2,
+      y + size / 2,
+      0,
+      x + size / 2,
+      y + size / 2,
+      size * 0.75,
+    );
+    glow.addColorStop(0, "rgba(134, 255, 151, 0.62)");
+    glow.addColorStop(1, "rgba(56, 216, 94, 0.08)");
+    context.fillStyle = glow;
+    context.fillRect(x - size * 0.18, y - size * 0.18, size * 1.36, size * 1.36);
+    context.fillStyle = "rgba(57, 201, 91, 0.44)";
+    context.fillRect(x, y, size, size);
+    context.strokeStyle = "rgba(205, 255, 205, 0.9)";
+    context.lineWidth = Math.max(1, state.zoom * 0.055);
+    context.strokeRect(x + 0.5, y + 0.5, Math.max(0, size - 1), Math.max(0, size - 1));
+  }
+}
+
+function drawGroundItem(item) {
+  if (!isGroundItemVisible(item)) {
+    return;
+  }
+  const config = getItemConfig(item);
+  if (!config) {
+    return;
+  }
+  const x = toScreenX(item.x);
+  const y = toScreenY(item.y);
+  const size = clamp(state.zoom * config.size, 5, 20);
+  const half = size / 2;
+  context.save();
+  if (config.glowColor) {
+    const glowRadius = Math.max(size * 2.3, 14);
+    const glow = context.createRadialGradient(
+      x,
+      y,
+      Math.max(1, size * 0.15),
+      x,
+      y,
+      glowRadius,
+    );
+    glow.addColorStop(0, config.glowColor);
+    glow.addColorStop(0.38, "rgba(255, 215, 90, 0.48)");
+    glow.addColorStop(1, "rgba(255, 215, 90, 0)");
+    context.fillStyle = glow;
+    context.fillRect(
+      x - glowRadius,
+      y - glowRadius,
+      glowRadius * 2,
+      glowRadius * 2,
+    );
+  }
+  context.fillStyle = "rgba(20, 17, 14, 0.32)";
+  context.fillRect(x - half + 2, y - half + 3, size, size);
+  context.fillStyle = config.color;
+  context.fillRect(x - half, y - half, size, size);
+  context.strokeStyle =
+    state.hoveredGroundItem?.id === item.id
+      ? "#ffffff"
+      : config.glowColor ?? "rgba(255, 255, 255, 0.68)";
+  context.lineWidth =
+    state.hoveredGroundItem?.id === item.id
+      ? Math.max(2, state.zoom * 0.065)
+      : Math.max(1, state.zoom * 0.035);
+  context.strokeRect(
+    x - half + 0.5,
+    y - half + 0.5,
+    Math.max(0, size - 1),
+    Math.max(0, size - 1),
+  );
+  context.restore();
+}
+
+function drawGroundItems(bounds) {
+  for (const item of getGroundItemsWithinBounds(bounds)) {
+    drawGroundItem(item);
+  }
+}
+
+function drawExitPrompt() {
+  if (state.playerDead || state.playerEscaped) {
+    return;
+  }
+
+  const target = currentInteractionTarget();
+  if (!target) {
+    return;
+  }
+  const config =
+    target.type === "item" ? getItemConfig(target.item) : null;
+  const text =
+    target.type === "exit"
+      ? t("exitPrompt")
+      : `${t("pickupPrompt")} ${t(config.nameKey)}`;
+  const x = toScreenX(state.playerX);
+  const y = toScreenY(state.playerY) - Math.max(26, state.zoom * 0.9);
+  context.save();
+  context.font = "700 11px SFMono-Regular, Consolas, monospace";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  const width = (context.measureText?.(text)?.width ?? text.length * 7.2) + 18;
+  context.fillStyle =
+    target.type === "exit"
+      ? "rgba(6, 41, 18, 0.86)"
+      : "rgba(10, 22, 42, 0.9)";
+  context.fillRect(x - width / 2, y - 12, width, 24);
+  context.strokeStyle =
+    target.type === "exit"
+      ? "rgba(154, 255, 166, 0.82)"
+      : config.glowColor ?? config.color;
+  context.strokeRect(x - width / 2 + 0.5, y - 11.5, width - 1, 23);
+  context.fillStyle = target.type === "exit" ? "#e0ffdf" : "#f2f7ff";
+  context.fillText(text, x, y);
+  context.restore();
+}
+
+function drawExitGuidance() {
+  if (!state.exitGuidance || state.playerDead || state.playerEscaped) {
+    return;
+  }
+
+  const exit = getNearestExit();
+  if (!exit) {
+    return;
+  }
+
+  const startX = toScreenX(state.playerX);
+  const startY = toScreenY(state.playerY);
+  const targetX = toScreenX(exit.targetX);
+  const targetY = toScreenY(exit.targetY);
+  const deltaX = targetX - startX;
+  const deltaY = targetY - startY;
+  const distance = Math.hypot(deltaX, deltaY);
+  if (distance < 0.001) {
+    return;
+  }
+
+  const visibleDistance = Math.min(
+    distance,
+    Math.max(state.width, state.height) * 0.78,
+  );
+  const endX = startX + (deltaX / distance) * visibleDistance;
+  const endY = startY + (deltaY / distance) * visibleDistance;
+
+  context.save();
+  context.strokeStyle = "rgba(143, 255, 161, 0.86)";
+  context.lineWidth = Math.max(1.5, state.zoom * 0.07);
+  context.setLineDash([
+    Math.max(5, state.zoom * 0.22),
+    Math.max(4, state.zoom * 0.16),
+  ]);
+  context.lineDashOffset = -performance.now() * 0.015;
+  context.beginPath();
+  context.moveTo(startX, startY);
+  context.lineTo(endX, endY);
+  context.stroke();
+  context.setLineDash([]);
+  context.fillStyle = "#d8ffdc";
+  context.beginPath();
+  context.arc(endX, endY, Math.max(3, state.zoom * 0.13), 0, Math.PI * 2);
+  context.fill();
+  context.restore();
 }
 
 function drawPlayer() {
@@ -3765,6 +4748,10 @@ function updateReadouts(bounds) {
     : "--";
   zoomReadout.textContent = `${Math.round((state.zoom / INITIAL_ZOOM) * 100)}% / ${Math.round(state.zoom)} px`;
   viewportReadout.textContent = `${state.renderTileWidth} x ${state.renderTileHeight} ${t("tiles")}`;
+  const nearestExit = getNearestExit();
+  nearestExitReadout.textContent = nearestExit
+    ? `X ${formatSignedCoordinate(nearestExit.x)} / Y ${formatSignedCoordinate(nearestExit.y)} / ${nearestExit.distance.toFixed(0)} ${t("tiles")}`
+    : "--";
   wallStatsReadout.textContent = `${state.renderWallCount} ${t("walls")} / ${state.renderFreePillarCount} ${t("columns")}`;
   performanceReadout.textContent = `${state.renderDurationMs.toFixed(1)} ms / ${Math.round(state.renderActualFps)} FPS / ${state.chunkCache.size} ${t("cache")}`;
   renderRateReadout.textContent = `${renderRateLabel()} / ${Math.round(state.renderActualFps) || "--"} FPS`;
@@ -3802,6 +4789,11 @@ function renderNow(timestamp) {
 
   const renderStarted = performance.now();
   const bounds = visibleBounds();
+  if (!state.perspectiveMode) {
+    updateVisibility();
+  }
+  updateHoveredGroundItemFromPointer();
+  syncInteractionToast();
   state.renderTileWidth = bounds.right - bounds.left + 1;
   state.renderTileHeight = bounds.bottom - bounds.top + 1;
   context.clearRect(0, 0, state.width, state.height);
@@ -3812,15 +4804,17 @@ function renderNow(timestamp) {
   if (!drewCachedStaticLayers) {
     drawLights(bounds);
   }
+  drawExitHighlights(bounds);
   drawEntityVisions();
   drawWallsAndColumns(bounds);
+  drawGroundItems(bounds);
   drawFogOfWar(bounds);
   for (const entity of state.entities) {
-    if (entity.state !== "caught") {
-      drawEntity(entity);
-    }
+    drawEntity(entity);
   }
+  drawExitGuidance();
   drawPlayer();
+  drawExitPrompt();
   drawNoisePropagation(timestamp);
   state.renderDurationMs = performance.now() - renderStarted;
   updateReadouts(bounds);
@@ -3948,11 +4942,17 @@ function setSeed(nextSeed) {
   resetExploration();
   resetNoise();
   resetEntity();
+  resetPlayerVitals();
+  resetItemsAndInventory();
   hideFailureScreen();
-  state.playerX = 0.5;
-  state.playerY = 0.5;
-  state.cameraX = 0.5;
-  state.cameraY = 0.5;
+  hideSuccessScreen();
+  state.sessionNonce = makeSessionNonce();
+  const spawn = findPlayerSpawn();
+  state.playerX = spawn.x;
+  state.playerY = spawn.y;
+  state.cameraX = spawn.x;
+  state.cameraY = spawn.y;
+  resetExits();
   state.playerVelocityX = 0;
   state.playerVelocityY = 0;
   seedInput.value = cleanedSeed;
@@ -3998,11 +4998,17 @@ function applyWorldSettings() {
   resetExploration();
   resetNoise();
   resetEntity();
+  resetPlayerVitals();
+  resetItemsAndInventory();
   hideFailureScreen();
-  state.playerX = 0.5;
-  state.playerY = 0.5;
-  state.cameraX = 0.5;
-  state.cameraY = 0.5;
+  hideSuccessScreen();
+  state.sessionNonce = makeSessionNonce();
+  const spawn = findPlayerSpawn();
+  state.playerX = spawn.x;
+  state.playerY = spawn.y;
+  state.cameraX = spawn.x;
+  state.cameraY = spawn.y;
+  resetExits();
   state.playerVelocityX = 0;
   state.playerVelocityY = 0;
   state.hover = null;
@@ -4021,6 +5027,601 @@ function makeRandomSeed() {
   const values = new Uint32Array(2);
   window.crypto.getRandomValues(values);
   return `level-0-${values[0].toString(36)}-${values[1].toString(36)}`;
+}
+
+function makeSessionNonce() {
+  const values = new Uint32Array(2);
+  window.crypto.getRandomValues(values);
+  return `${values[0].toString(36)}-${values[1].toString(36)}`;
+}
+
+function findPlayerSpawn() {
+  const random = mulberry32(
+    hashText(`${state.seedHash}|player-spawn|${state.sessionNonce}`),
+  );
+
+  for (let attempt = 0; attempt < PLAYER_SPAWN_ATTEMPTS; attempt += 1) {
+    const x = rangeRandom(random, -PLAYER_SPAWN_LIMIT, PLAYER_SPAWN_LIMIT);
+    const y = rangeRandom(random, -PLAYER_SPAWN_LIMIT, PLAYER_SPAWN_LIMIT);
+    if (!touchesSolid(x + 0.5, y + 0.5, PLAYER_RADIUS)) {
+      return { x: x + 0.5, y: y + 0.5 };
+    }
+  }
+
+  return { x: 0.5, y: 0.5 };
+}
+
+function exitFootprintIsClear(x, y) {
+  for (let offsetY = 0; offsetY < 2; offsetY += 1) {
+    for (let offsetX = 0; offsetX < 2; offsetX += 1) {
+      if (touchesSolid(x + offsetX + 0.5, y + offsetY + 0.5, PLAYER_RADIUS)) {
+        return false;
+      }
+    }
+  }
+
+  return !(
+    hasVerticalWall(x + 1, y) ||
+    hasVerticalWall(x + 1, y + 1) ||
+    hasHorizontalWall(x, y + 1) ||
+    hasHorizontalWall(x + 1, y + 1)
+  );
+}
+
+function resetExits() {
+  state.exitCache.clear();
+}
+
+function exitDensityMultiplier() {
+  return EXIT_DENSITY_MULTIPLIER[state.enemyDensity] ?? 1;
+}
+
+function exitGridCellKey(cellX, cellY, layer = 0) {
+  return `${cellX},${cellY},${layer}`;
+}
+
+function exitGridCellForTile(x, y) {
+  return {
+    x: Math.floor(x / EXIT_GRID_SPACING),
+    y: Math.floor(y / EXIT_GRID_SPACING),
+  };
+}
+
+function getExitForGridCell(cellX, cellY, layer = 0) {
+  const key = exitGridCellKey(cellX, cellY, layer);
+  if (state.exitCache.has(key)) {
+    const cached = state.exitCache.get(key);
+    state.exitCache.delete(key);
+    state.exitCache.set(key, cached);
+    return cached;
+  }
+
+  const random = mulberry32(
+    hashText(`${state.seedHash}|exit|${state.sessionNonce}|${cellX}|${cellY}|${layer}`),
+  );
+  const offset = EXIT_LAYER_OFFSETS[layer] ?? EXIT_LAYER_OFFSETS[0];
+  let exit = null;
+
+  for (let attempt = 0; attempt < EXIT_CANDIDATE_ATTEMPTS; attempt += 1) {
+    const x =
+      cellX * EXIT_GRID_SPACING +
+      offset.x +
+      rangeRandom(random, -EXIT_GRID_JITTER, EXIT_GRID_JITTER);
+    const y =
+      cellY * EXIT_GRID_SPACING +
+      offset.y +
+      rangeRandom(random, -EXIT_GRID_JITTER, EXIT_GRID_JITTER);
+    if (
+      Math.hypot(x + 1, y + 1) >= EXIT_MIN_ORIGIN_DISTANCE &&
+      exitFootprintIsClear(x, y)
+    ) {
+      exit = { x, y };
+      break;
+    }
+  }
+
+  if (state.exitCache.size >= MAX_CACHED_EXITS) {
+    state.exitCache.delete(state.exitCache.keys().next().value);
+  }
+  state.exitCache.set(key, exit);
+  return exit;
+}
+
+function getExitsWithinBounds(bounds) {
+  const minCell = exitGridCellForTile(
+    bounds.left - EXIT_GRID_JITTER - 2,
+    bounds.top - EXIT_GRID_JITTER - 2,
+  );
+  const maxCell = exitGridCellForTile(
+    bounds.right + EXIT_GRID_JITTER + 2,
+    bounds.bottom + EXIT_GRID_JITTER + 2,
+  );
+  const exits = [];
+
+  for (let cellY = minCell.y; cellY <= maxCell.y; cellY += 1) {
+    for (let cellX = minCell.x; cellX <= maxCell.x; cellX += 1) {
+      for (let layer = 0; layer < exitDensityMultiplier(); layer += 1) {
+        const exit = getExitForGridCell(cellX, cellY, layer);
+        if (exit) {
+          exits.push(exit);
+        }
+      }
+    }
+  }
+
+  return exits;
+}
+
+function getNearestExit() {
+  const playerTileX = Math.floor(state.playerX);
+  const playerTileY = Math.floor(state.playerY);
+  const centerCell = exitGridCellForTile(playerTileX, playerTileY);
+  let nearest = null;
+
+  for (
+    let radius = 0;
+    radius <= EXIT_NEAREST_SEARCH_CELL_RADIUS;
+    radius += 1
+  ) {
+    for (let cellY = centerCell.y - radius; cellY <= centerCell.y + radius; cellY += 1) {
+      for (let cellX = centerCell.x - radius; cellX <= centerCell.x + radius; cellX += 1) {
+        if (
+          radius > 0 &&
+          Math.abs(cellX - centerCell.x) !== radius &&
+          Math.abs(cellY - centerCell.y) !== radius
+        ) {
+          continue;
+        }
+
+        for (let layer = 0; layer < exitDensityMultiplier(); layer += 1) {
+          const exit = getExitForGridCell(cellX, cellY, layer);
+          if (!exit) {
+            continue;
+          }
+
+          const targetX = exit.x + 1;
+          const targetY = exit.y + 1;
+          const distance = Math.hypot(targetX - state.playerX, targetY - state.playerY);
+          if (!nearest || distance < nearest.distance) {
+            nearest = { ...exit, targetX, targetY, distance };
+          }
+        }
+      }
+    }
+
+    if (nearest && radius >= 2) {
+      break;
+    }
+  }
+
+  return nearest;
+}
+
+function isPlayerOnExit() {
+  const tileX = Math.floor(state.playerX);
+  const tileY = Math.floor(state.playerY);
+  return getExitsWithinBounds({
+    left: tileX - 1,
+    right: tileX + 1,
+    top: tileY - 1,
+    bottom: tileY + 1,
+  }).some(
+    (exit) =>
+      tileX >= exit.x &&
+      tileX < exit.x + 2 &&
+      tileY >= exit.y &&
+      tileY < exit.y + 2,
+  );
+}
+
+function itemSpawnChance(config, difficulty = state.enemyDensity) {
+  return Number(config?.spawnChanceByDifficulty?.[difficulty]) || 0;
+}
+
+function totalItemSpawnChance(difficulty = state.enemyDensity) {
+  return ITEM_CONFIGS.reduce(
+    (total, config) => total + itemSpawnChance(config, difficulty),
+    0,
+  );
+}
+
+function itemTileIsClear(tileX, tileY) {
+  return !touchesSolid(
+    tileX + 0.5,
+    tileY + 0.5,
+    ITEM_GROUND_CLEARANCE_RADIUS,
+  );
+}
+
+function createGeneratedItemForTile(tileX, tileY) {
+  if (!Number.isInteger(tileX) || !Number.isInteger(tileY)) {
+    return null;
+  }
+  if (!itemTileIsClear(tileX, tileY)) {
+    return null;
+  }
+
+  const random = mulberry32(
+    hashText(
+      `${state.seedHash}|item|${state.enemyDensity}|${tileX}|${tileY}`,
+    ),
+  );
+  const roll = random();
+  let cumulativeChance = 0;
+  let selectedConfig = null;
+  for (const config of ITEM_CONFIGS) {
+    cumulativeChance += itemSpawnChance(config);
+    if (roll < cumulativeChance) {
+      selectedConfig = config;
+      break;
+    }
+  }
+  if (!selectedConfig) {
+    return null;
+  }
+
+  return {
+    id: `world-item:${state.seedHash}:${state.enemyDensity}:${tileX},${tileY}`,
+    configId: selectedConfig.id,
+    x: tileX + 0.5,
+    y: tileY + 0.5,
+    tileX,
+    tileY,
+    source: "generated",
+  };
+}
+
+function createItemChunk(chunkX, chunkY) {
+  const baseX = chunkToWorldOrigin(chunkX);
+  const baseY = chunkToWorldOrigin(chunkY);
+  const items = [];
+  const itemsByTile = new Map();
+  for (let localY = 0; localY < CHUNK_SIZE; localY += 1) {
+    for (let localX = 0; localX < CHUNK_SIZE; localX += 1) {
+      const tileX = baseX + localX;
+      const tileY = baseY + localY;
+      const item = createGeneratedItemForTile(tileX, tileY);
+      if (item) {
+        items.push(item);
+        itemsByTile.set(edgeKey(tileX, tileY), item);
+      }
+    }
+  }
+  return { chunkX, chunkY, items, itemsByTile };
+}
+
+function getItemChunk(chunkX, chunkY) {
+  const key = `${state.enemyDensity}|${cacheKey(chunkX, chunkY)}`;
+  if (state.itemChunkCache.has(key)) {
+    const cached = state.itemChunkCache.get(key);
+    state.itemChunkCache.delete(key);
+    state.itemChunkCache.set(key, cached);
+    return cached;
+  }
+  const chunk = createItemChunk(chunkX, chunkY);
+  if (state.itemChunkCache.size >= MAX_CACHED_ITEM_CHUNKS) {
+    state.itemChunkCache.delete(state.itemChunkCache.keys().next().value);
+  }
+  state.itemChunkCache.set(key, chunk);
+  return chunk;
+}
+
+function getGeneratedItemForTile(tileX, tileY) {
+  const chunk = getItemChunk(worldToChunk(tileX), worldToChunk(tileY));
+  return chunk.itemsByTile.get(edgeKey(tileX, tileY)) ?? null;
+}
+
+function itemWithinBounds(item, bounds) {
+  return (
+    item.x >= bounds.left &&
+    item.x <= bounds.right + 1 &&
+    item.y >= bounds.top &&
+    item.y <= bounds.bottom + 1
+  );
+}
+
+function getGroundItemsWithinBounds(bounds) {
+  const minChunkX = worldToChunk(Math.floor(bounds.left));
+  const maxChunkX = worldToChunk(Math.ceil(bounds.right));
+  const minChunkY = worldToChunk(Math.floor(bounds.top));
+  const maxChunkY = worldToChunk(Math.ceil(bounds.bottom));
+  const items = [];
+
+  for (let chunkY = minChunkY; chunkY <= maxChunkY; chunkY += 1) {
+    for (let chunkX = minChunkX; chunkX <= maxChunkX; chunkX += 1) {
+      for (const item of getItemChunk(chunkX, chunkY).items) {
+        if (
+          !state.collectedItemIds.has(item.id) &&
+          itemWithinBounds(item, bounds)
+        ) {
+          items.push(item);
+        }
+      }
+    }
+  }
+  for (const item of state.droppedItems.values()) {
+    if (itemWithinBounds(item, bounds)) {
+      items.push(item);
+    }
+  }
+  return items;
+}
+
+function groundItemStillExists(item) {
+  if (!item || !getItemConfig(item)) {
+    return false;
+  }
+  if (item.source === "dropped") {
+    return state.droppedItems.has(item.id);
+  }
+  return !state.collectedItemIds.has(item.id);
+}
+
+function isGroundItemVisible(item) {
+  if (!groundItemStillExists(item)) {
+    return false;
+  }
+  return (
+    state.perspectiveMode ||
+    state.visibleTiles.has(
+      visibilityTileKey(Math.floor(item.x), Math.floor(item.y)),
+    )
+  );
+}
+
+function getPickupCandidates() {
+  const radius = ITEM_PICKUP_RADIUS;
+  return getGroundItemsWithinBounds({
+    left: state.playerX - radius,
+    right: state.playerX + radius,
+    top: state.playerY - radius,
+    bottom: state.playerY + radius,
+  })
+    .filter(
+      (item) =>
+        isGroundItemVisible(item) &&
+        Math.hypot(item.x - state.playerX, item.y - state.playerY) <= radius,
+    )
+    .map((item) => ({
+      item,
+      distance: Math.hypot(item.x - state.playerX, item.y - state.playerY),
+    }))
+    .sort(
+      (first, second) =>
+        first.distance - second.distance ||
+        String(first.item.id).localeCompare(String(second.item.id)),
+    );
+}
+
+function updateHoveredGroundItemFromPointer() {
+  if (!state.pointerInsideCanvas) {
+    state.hoveredGroundItem = null;
+    canvas.classList?.remove?.("item-hover");
+    canvas.style.cursor = "";
+    return null;
+  }
+  const pointerWorldX = toWorldX(state.pointerScreenX);
+  const pointerWorldY = toWorldY(state.pointerScreenY);
+  const items = getGroundItemsWithinBounds({
+    left: pointerWorldX - 1,
+    right: pointerWorldX + 1,
+    top: pointerWorldY - 1,
+    bottom: pointerWorldY + 1,
+  });
+  let nearest = null;
+  for (const item of items) {
+    if (!isGroundItemVisible(item)) {
+      continue;
+    }
+    const config = getItemConfig(item);
+    const hitRadius = Math.max(
+      ITEM_POINTER_HIT_RADIUS,
+      (config?.size ?? 0.34) * 0.6,
+    );
+    const distance = Math.hypot(
+      item.x - pointerWorldX,
+      item.y - pointerWorldY,
+    );
+    if (
+      distance <= hitRadius &&
+      (!nearest ||
+        distance < nearest.distance ||
+        (distance === nearest.distance &&
+          String(item.id).localeCompare(String(nearest.item.id)) < 0))
+    ) {
+      nearest = { item, distance };
+    }
+  }
+  state.hoveredGroundItem = nearest?.item ?? null;
+  if (state.hoveredGroundItem) {
+    canvas.classList?.add?.("item-hover");
+  } else {
+    canvas.classList?.remove?.("item-hover");
+  }
+  canvas.style.cursor =
+    state.hoveredGroundItem && !state.dragging ? "pointer" : "";
+  return state.hoveredGroundItem;
+}
+
+function getHoveredPickupItem() {
+  const item = state.hoveredGroundItem;
+  if (
+    !item ||
+    !isGroundItemVisible(item) ||
+    Math.hypot(item.x - state.playerX, item.y - state.playerY) >
+      ITEM_PICKUP_RADIUS
+  ) {
+    return null;
+  }
+  return item;
+}
+
+function getNearestPickupItem() {
+  return getPickupCandidates()[0]?.item ?? null;
+}
+
+function pickupGroundItem(item) {
+  if (
+    state.playerDead ||
+    state.playerEscaped ||
+    !groundItemStillExists(item) ||
+    !isGroundItemVisible(item) ||
+    Math.hypot(item.x - state.playerX, item.y - state.playerY) >
+      ITEM_PICKUP_RADIUS
+  ) {
+    return "unavailable";
+  }
+  if (!addItemToInventory(item)) {
+    showInteractionToast("inventoryFull");
+    return "full";
+  }
+
+  if (item.source === "dropped") {
+    state.droppedItems.delete(item.id);
+  } else {
+    state.collectedItemIds.add(item.id);
+  }
+  if (state.hoveredGroundItem?.id === item.id) {
+    state.hoveredGroundItem = null;
+  }
+  showInteractionToast("itemPickedUp", item.configId);
+  syncInventoryUi();
+  render();
+  return "picked";
+}
+
+function groundPositionCanHoldItem(x, y) {
+  if (touchesSolid(x, y, ITEM_GROUND_CLEARANCE_RADIUS)) {
+    return false;
+  }
+  return !getGroundItemsWithinBounds({
+    left: x - ITEM_DROP_MIN_SEPARATION,
+    right: x + ITEM_DROP_MIN_SEPARATION,
+    top: y - ITEM_DROP_MIN_SEPARATION,
+    bottom: y + ITEM_DROP_MIN_SEPARATION,
+  }).some(
+    (item) =>
+      Math.hypot(item.x - x, item.y - y) < ITEM_DROP_MIN_SEPARATION,
+  );
+}
+
+function findItemDropPosition() {
+  if (groundPositionCanHoldItem(state.playerX, state.playerY)) {
+    return { x: state.playerX, y: state.playerY };
+  }
+  const originX = Math.floor(state.playerX);
+  const originY = Math.floor(state.playerY);
+  for (let radius = 1; radius <= ITEM_DROP_SEARCH_RADIUS; radius += 1) {
+    const candidates = [];
+    for (let offsetY = -radius; offsetY <= radius; offsetY += 1) {
+      for (let offsetX = -radius; offsetX <= radius; offsetX += 1) {
+        if (
+          Math.abs(offsetX) !== radius &&
+          Math.abs(offsetY) !== radius
+        ) {
+          continue;
+        }
+        const x = originX + offsetX + 0.5;
+        const y = originY + offsetY + 0.5;
+        candidates.push({
+          x,
+          y,
+          distance: Math.hypot(x - state.playerX, y - state.playerY),
+        });
+      }
+    }
+    candidates.sort(
+      (first, second) =>
+        first.distance - second.distance ||
+        first.y - second.y ||
+        first.x - second.x,
+    );
+    const clear = candidates.find((candidate) =>
+      groundPositionCanHoldItem(candidate.x, candidate.y),
+    );
+    if (clear) {
+      return { x: clear.x, y: clear.y };
+    }
+  }
+  return null;
+}
+
+function createDroppedItem(configId, position) {
+  const config = getItemConfig(configId);
+  if (!config || !position) {
+    return null;
+  }
+  state.droppedItemSequence += 1;
+  const item = {
+    id: `dropped-item:${state.sessionNonce}:${state.droppedItemSequence}`,
+    configId: config.id,
+    x: position.x,
+    y: position.y,
+    tileX: Math.floor(position.x),
+    tileY: Math.floor(position.y),
+    source: "dropped",
+  };
+  state.droppedItems.set(item.id, item);
+  return item;
+}
+
+function dropInventorySlot(slotIndex) {
+  const entry = state.inventory[slotIndex];
+  const config = getItemConfig(entry);
+  if (!entry || !config || state.playerDead || state.playerEscaped) {
+    return false;
+  }
+  const position = findItemDropPosition();
+  if (!position) {
+    showInteractionToast("itemDropFailed", config.id);
+    return false;
+  }
+  removeOneInventoryItem(slotIndex);
+  createDroppedItem(config.id, position);
+  closeInventoryContextMenu();
+  showInteractionToast("itemDropped", config.id);
+  render();
+  return true;
+}
+
+function dropInventoryItem(slotIndex) {
+  return dropInventorySlot(slotIndex);
+}
+
+function currentInteractionTarget() {
+  const hoveredItem = getHoveredPickupItem();
+  if (hoveredItem) {
+    return { type: "item", item: hoveredItem };
+  }
+  if (isPlayerOnExit()) {
+    return { type: "exit" };
+  }
+  const nearestItem = getNearestPickupItem();
+  return nearestItem ? { type: "item", item: nearestItem } : null;
+}
+
+function interactWithWorld() {
+  if (state.playerDead || state.playerEscaped) {
+    return false;
+  }
+  const hoveredItem = getHoveredPickupItem();
+  if (hoveredItem) {
+    const result = pickupGroundItem(hoveredItem);
+    if (result === "picked") {
+      return true;
+    }
+    if (result === "full" && isPlayerOnExit()) {
+      escapeThroughExit();
+      return true;
+    }
+    return false;
+  }
+  if (isPlayerOnExit()) {
+    escapeThroughExit();
+    return true;
+  }
+  const nearestItem = getNearestPickupItem();
+  return nearestItem ? pickupGroundItem(nearestItem) === "picked" : false;
 }
 
 function followPlayer() {
@@ -4192,7 +5793,14 @@ function entityCanTraverse(fromX, fromY, toX, toY) {
   return false;
 }
 
-function findEntityPath(startX, startY, targetX, targetY) {
+function findEntityPath(
+  startX,
+  startY,
+  targetX,
+  targetY,
+  maxPathDistance = ENTITY_MAX_PATH_DISTANCE,
+  maxPathExpansions = ENTITY_MAX_PATH_EXPANSIONS,
+) {
   const start = { x: Math.floor(startX), y: Math.floor(startY) };
   const target = { x: Math.floor(targetX), y: Math.floor(targetY) };
   const startKey = entityTileKey(start.x, start.y);
@@ -4209,7 +5817,7 @@ function findEntityPath(startX, startY, targetX, targetY) {
   let closestDistance = Math.abs(target.x - start.x) + Math.abs(target.y - start.y);
   let expanded = 0;
 
-  while (frontier.length && expanded < 700) {
+  while (frontier.length && expanded < maxPathExpansions) {
     frontier.sort((first, second) => first.estimate - second.estimate);
     const current = frontier.shift();
     const currentKey = entityTileKey(current.x, current.y);
@@ -4239,7 +5847,7 @@ function findEntityPath(startX, startY, targetX, targetY) {
         Math.abs(nextX - start.x) + Math.abs(nextY - start.y);
 
       if (
-        manhattanFromStart > ENTITY_MAX_PATH_DISTANCE ||
+        manhattanFromStart > maxPathDistance ||
         !entityCanTraverse(current.x, current.y, nextX, nextY)
       ) {
         continue;
@@ -4283,6 +5891,10 @@ function isEntityVisibleToPlayer(entity) {
 }
 
 function createEntityVisionRays(entity) {
+  if (entity.kind === "purple") {
+    return { obstacles: null, rays: [] };
+  }
+
   const obstacles = collectObstaclesWithinRadius(
     Math.floor(entity.x),
     Math.floor(entity.y),
@@ -4313,6 +5925,10 @@ function createEntityVisionRays(entity) {
 }
 
 function entityCanSeePlayer(entity, vision) {
+  if (entity.kind === "purple") {
+    return false;
+  }
+
   const deltaX = state.playerX - entity.x;
   const deltaY = state.playerY - entity.y;
   const distance = Math.hypot(deltaX, deltaY);
@@ -4338,21 +5954,36 @@ function entityCanSeePlayer(entity, vision) {
   );
 }
 
-function entityNoiseAlertChance(energy) {
+function entityHearingMultiplier(entity) {
+  return entity.kind === "purple"
+    ? PURPLE_ENTITY_HEARING_MULTIPLIER
+    : RED_ENTITY_HEARING_MULTIPLIER;
+}
+
+function entityHearingRange(entity, event) {
+  return event.range * entityHearingMultiplier(entity);
+}
+
+function entityNoiseAlertChance(entity, energy) {
   return Math.round(
-    clamp(energy / ENTITY_DIRECT_CHASE_HEARING_THRESHOLD, 0, 1) * 100,
+    clamp(
+      (energy * entityHearingMultiplier(entity)) /
+        ENTITY_DIRECT_CHASE_HEARING_THRESHOLD,
+      0,
+      1,
+    ) * 100,
   ) / 100;
 }
 
 function entityAlertsFromNoise(entity, event, energy) {
-  if (energy >= ENTITY_DIRECT_CHASE_HEARING_THRESHOLD) {
+  if (entityNoiseAlertChance(entity, energy) >= 1) {
     return true;
   }
 
   const random = mulberry32(
     hashText(`${state.seedHash}|entity-hearing|${entity.id ?? "entity"}|${event.id}`),
   );
-  return random() < entityNoiseAlertChance(energy);
+  return random() < entityNoiseAlertChance(entity, energy);
 }
 
 function entityHearsNoise(entity, timestamp) {
@@ -4367,7 +5998,7 @@ function entityHearsNoise(entity, timestamp) {
     }
 
     const distance = Math.hypot(entity.x - event.originX, entity.y - event.originY);
-    if (distance > event.range) {
+    if (distance > entityHearingRange(entity, event)) {
       continue;
     }
 
@@ -4395,7 +6026,7 @@ function entityHearsNoise(entity, timestamp) {
     return {
       ...event,
       energy,
-      directChase: energy >= ENTITY_DIRECT_CHASE_HEARING_THRESHOLD,
+      directChase: entityNoiseAlertChance(entity, energy) >= 1,
     };
   }
 
@@ -4439,11 +6070,21 @@ function updateEntityPath(entity, timestamp) {
     return;
   }
 
+  const usesPursuitPath =
+    entity.state === "chase" ||
+    entity.state === "investigate" ||
+    entity.state === "search";
   entity.path = findEntityPath(
     entity.x,
     entity.y,
     entity.targetX,
     entity.targetY,
+    usesPursuitPath
+      ? ENTITY_PURSUIT_MAX_PATH_DISTANCE
+      : ENTITY_MAX_PATH_DISTANCE,
+    usesPursuitPath
+      ? ENTITY_PURSUIT_MAX_PATH_EXPANSIONS
+      : ENTITY_MAX_PATH_EXPANSIONS,
   );
   entity.pathIndex = 0;
   entity.nextPathAt = timestamp + ENTITY_PATH_INTERVAL;
@@ -4464,7 +6105,14 @@ function moveEntityTowardTarget(entity, timestamp, deltaSeconds) {
     return { moved: false, distance: 0 };
   }
 
-  const speed = ENTITY_SPEEDS[entity.state] ?? ENTITY_SPEEDS.roam;
+  const baseSpeed =
+    entity.kind === "purple"
+      ? PURPLE_ENTITY_SPEED
+      : ENTITY_SPEEDS[entity.state] ?? ENTITY_SPEEDS.roam;
+  const speed =
+    state.enemyDensity === "few" && entity.state === "chase"
+      ? baseSpeed * EASY_DIFFICULTY_CHASE_SPEED_MULTIPLIER
+      : baseSpeed;
   const movement = moveEntityBy(
     entity,
     (deltaX / distance) * speed * deltaSeconds,
@@ -4538,6 +6186,7 @@ function spawnEntityInChunk(chunkX, chunkY, activation, attempt, existingEntitie
   const y = originY + Math.floor(random() * CHUNK_SIZE);
   const candidateX = x + 0.5;
   const candidateY = y + 0.5;
+  const kind = random() < PURPLE_ENTITY_SPAWN_CHANCE ? "purple" : "red";
 
   if (
     !entityCanOccupyTile(x, y) ||
@@ -4557,7 +6206,8 @@ function spawnEntityInChunk(chunkX, chunkY, activation, attempt, existingEntitie
   }
 
   return {
-    id: `stalker-${chunkX},${chunkY}-${activation}-${attempt}`,
+    id: `${kind}-stalker-${chunkX},${chunkY}-${activation}-${attempt}`,
+    kind,
     x: candidateX,
     y: candidateY,
     spawnChunkX: chunkX,
@@ -4652,11 +6302,13 @@ function resetEntity() {
   state.entityLastTimestamp = 0;
   state.entitySpawnSequence = 0;
   state.activeEntityChunks.clear();
-  state.playerCaught = false;
+  state.playerEscaped = false;
 }
 
 function showFailureScreen() {
   stopAllMovement();
+  setInventoryOpen(false);
+  syncFailureMessage();
   failureOverlay.hidden = false;
   failureRestartButton.focus();
 }
@@ -4665,9 +6317,29 @@ function hideFailureScreen() {
   failureOverlay.hidden = true;
 }
 
+function showSuccessScreen() {
+  stopAllMovement();
+  setInventoryOpen(false);
+  successOverlay.hidden = false;
+  successRestartButton.focus();
+}
+
+function hideSuccessScreen() {
+  successOverlay.hidden = true;
+}
+
 function restartGame() {
   stopAllMovement();
   setSeed(state.seed);
+}
+
+function escapeThroughExit() {
+  if (state.playerDead || state.playerEscaped || !isPlayerOnExit()) {
+    return;
+  }
+
+  state.playerEscaped = true;
+  showSuccessScreen();
 }
 
 function updateEntity(entity, timestamp, deltaSeconds) {
@@ -4744,16 +6416,145 @@ function updateEntity(entity, timestamp, deltaSeconds) {
   const movement = moveEntityTowardTarget(entity, timestamp, deltaSeconds);
   recordEntityMovementNoise(entity, movement.distance, timestamp);
 
-  if (
-    Math.hypot(entity.x - state.playerX, entity.y - state.playerY) <=
-    entity.radius + PLAYER_RADIUS + ENTITY_CAPTURE_DISTANCE
-  ) {
-    if (!state.playerCaught) {
-      state.playerCaught = true;
-      showFailureScreen();
+}
+
+function entityCombatConfig(entity) {
+  return ENEMY_COMBAT_CONFIG[entity.kind] ?? ENEMY_COMBAT_CONFIG.red;
+}
+
+function getNearestAttackingEntity() {
+  let nearest = null;
+
+  for (const entity of state.entities) {
+    const distance = Math.hypot(
+      entity.x - state.playerX,
+      entity.y - state.playerY,
+    );
+    const attackDistance =
+      (Number.isFinite(entity.radius) ? entity.radius : ENTITY_RADIUS) +
+      PLAYER_RADIUS +
+      ENTITY_CAPTURE_DISTANCE;
+    if (distance > attackDistance) {
+      continue;
     }
-    entity.state = "caught";
+
+    const stableId = String(entity.id ?? "");
+    if (
+      !nearest ||
+      distance < nearest.distance - 0.000000001 ||
+      (Math.abs(distance - nearest.distance) <= 0.000000001 &&
+        stableId.localeCompare(nearest.stableId) < 0)
+    ) {
+      nearest = { entity, distance, stableId };
+    }
   }
+
+  return nearest?.entity ?? null;
+}
+
+function applyEnemyContactDamage(timestamp) {
+  if (
+    state.playerDead ||
+    state.playerEscaped ||
+    !Number.isFinite(timestamp) ||
+    timestamp < state.playerInvulnerableUntil
+  ) {
+    return null;
+  }
+
+  const attacker = getNearestAttackingEntity();
+  if (!attacker) {
+    return null;
+  }
+
+  state.playerInvulnerableUntil =
+    timestamp + PLAYER_INVULNERABILITY_DURATION;
+  const config = entityCombatConfig(attacker);
+  const multiplier =
+    DAMAGE_MULTIPLIER_BY_DIFFICULTY[state.enemyDensity] ?? 1;
+  adjustPlayerStat("health", -config.damage * multiplier);
+  const attackerIndex = state.entities.indexOf(attacker);
+  if (attackerIndex >= 0) {
+    state.entities.splice(attackerIndex, 1);
+  }
+  return attacker;
+}
+
+function enemySanityDrainPerSecond(entity, obstacles = null) {
+  const config = entityCombatConfig(entity);
+  const distance = Math.hypot(
+    entity.x - state.playerX,
+    entity.y - state.playerY,
+  );
+  if (!Number.isFinite(distance) || distance > config.sanityRadius) {
+    return 0;
+  }
+
+  const lineObstacles =
+    obstacles ??
+    collectObstaclesWithinRadius(
+      Math.floor(state.playerX),
+      Math.floor(state.playerY),
+      config.sanityRadius,
+    );
+  const hasClearLine = hasLineOfSightBetween(
+    state.playerX,
+    state.playerY,
+    entity.x,
+    entity.y,
+    lineObstacles,
+  );
+  const baseDrain =
+    entity.state === "chase"
+      ? config.chaseSanityDrain
+      : config.rangeSanityDrain;
+  return baseDrain * (hasClearLine ? 1 : 0.5);
+}
+
+function updatePlayerSanity(deltaSeconds) {
+  if (
+    state.playerDead ||
+    state.playerEscaped ||
+    !Number.isFinite(deltaSeconds) ||
+    deltaSeconds <= 0
+  ) {
+    return 0;
+  }
+
+  const nearbyEntities = state.entities.filter((entity) => {
+    const config = entityCombatConfig(entity);
+    return (
+      Math.hypot(entity.x - state.playerX, entity.y - state.playerY) <=
+      config.sanityRadius
+    );
+  });
+  if (nearbyEntities.length === 0) {
+    return 0;
+  }
+
+  const maximumRadius = Math.max(
+    ...nearbyEntities.map(
+      (entity) => entityCombatConfig(entity).sanityRadius,
+    ),
+  );
+  const obstacles = collectObstaclesWithinRadius(
+    Math.floor(state.playerX),
+    Math.floor(state.playerY),
+    maximumRadius,
+  );
+  let strongestDrain = 0;
+  for (const entity of nearbyEntities) {
+    strongestDrain = Math.max(
+      strongestDrain,
+      enemySanityDrainPerSecond(entity, obstacles),
+    );
+  }
+
+  const multiplier =
+    SANITY_MULTIPLIER_BY_DIFFICULTY[state.enemyDensity] ?? 1;
+  const scaledDrain = strongestDrain * multiplier;
+  adjustPlayerStat("sanity", -scaledDrain * deltaSeconds);
+  return scaledDrain;
 }
 
 function advanceEntitySimulation(timestamp) {
@@ -4761,10 +6562,15 @@ function advanceEntitySimulation(timestamp) {
   const deltaSeconds = Math.min((timestamp - previousTimestamp) / 1000, 0.05);
   state.entityLastTimestamp = timestamp;
 
-  if (!state.playerCaught) {
+  if (!state.playerDead && !state.playerEscaped) {
+    updatePlayerEnergy(deltaSeconds);
     updateActiveEntityChunks();
     for (const entity of state.entities) {
       updateEntity(entity, timestamp, deltaSeconds);
+    }
+    applyEnemyContactDamage(timestamp);
+    if (!state.playerDead) {
+      updatePlayerSanity(deltaSeconds);
     }
   }
 
@@ -4780,7 +6586,7 @@ function startEntitySimulation() {
 }
 
 function tryMove(direction) {
-  if (state.playerCaught) {
+  if (state.playerDead || state.playerEscaped) {
     return;
   }
 
@@ -4797,6 +6603,7 @@ function tryMove(direction) {
     deltaY * profile.speedMultiplier,
   );
   recordMovementNoise(movement.distance, performance.now());
+  recordPlayerMovementSample(movement.distance, profile.mode);
 
   if (movement.moved) {
     captureNoiseHighlight();
@@ -4832,7 +6639,7 @@ function movementInput() {
 }
 
 function advanceMovement(timestamp) {
-  if (state.playerCaught) {
+  if (state.playerDead || state.playerEscaped) {
     state.movementFrame = 0;
     state.movementLastTimestamp = 0;
     return;
@@ -4874,6 +6681,7 @@ function advanceMovement(timestamp) {
     state.playerVelocityY = 0;
   }
   recordMovementNoise(movement.distance, timestamp);
+  recordPlayerMovementSample(movement.distance, profile.mode);
 
   if (movement.moved || input.horizontal !== 0 || input.vertical !== 0) {
     render();
@@ -4898,7 +6706,7 @@ function advanceMovement(timestamp) {
 }
 
 function startMovement(direction) {
-  if (state.playerCaught) {
+  if (state.playerDead || state.playerEscaped) {
     return;
   }
 
@@ -4930,6 +6738,10 @@ function updateHover(event) {
   const rect = canvas.getBoundingClientRect();
   const screenX = event.clientX - rect.left;
   const screenY = event.clientY - rect.top;
+  state.pointerScreenX = screenX;
+  state.pointerScreenY = screenY;
+  state.pointerInsideCanvas = true;
+  updateHoveredGroundItemFromPointer();
   const worldX = Math.floor(toWorldX(screenX));
   const worldY = Math.floor(toWorldY(screenY));
 
@@ -4978,6 +6790,9 @@ renderRateSelect.addEventListener("change", applyRenderRate);
 customFrameRateInput.addEventListener("change", applyRenderRate);
 audioToggle.addEventListener("change", applyAudioSettings);
 audioVolumeInput.addEventListener("input", applyAudioSettings);
+exitGuidanceToggle.addEventListener("change", () => {
+  setExitGuidance(exitGuidanceToggle.checked);
+});
 
 perspectiveToggle.addEventListener("change", () => {
   setPerspectiveMode(perspectiveToggle.checked);
@@ -5000,6 +6815,39 @@ randomSeedButton.addEventListener("click", () => {
 
 followButton.addEventListener("click", followPlayer);
 failureRestartButton.addEventListener("click", restartGame);
+successRestartButton.addEventListener("click", restartGame);
+inventoryCloseButton?.addEventListener?.("click", () => {
+  setInventoryOpen(false);
+});
+inventoryUseButton?.addEventListener?.("click", () => {
+  if (state.inventoryContextSlot !== null) {
+    useInventorySlot(state.inventoryContextSlot);
+  }
+});
+inventoryDropButton?.addEventListener?.("click", () => {
+  if (state.inventoryContextSlot !== null) {
+    dropInventorySlot(state.inventoryContextSlot);
+  }
+});
+Array.from(inventorySlotElements ?? []).forEach((element, elementIndex) => {
+  element.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    event.stopPropagation?.();
+    openInventoryContextMenu(
+      inventorySlotIndex(element, elementIndex),
+      event.clientX,
+      event.clientY,
+    );
+  });
+});
+document.addEventListener?.("pointerdown", (event) => {
+  if (
+    state.inventoryContextSlot !== null &&
+    !inventoryContextMenu?.contains?.(event.target)
+  ) {
+    closeInventoryContextMenu();
+  }
+});
 
 moveButtons.forEach((button) => {
   const direction = button.dataset.move;
@@ -5043,6 +6891,7 @@ canvas.addEventListener("pointerdown", (event) => {
   state.dragCameraX = state.cameraX;
   state.dragCameraY = state.cameraY;
   canvas.classList.add("dragging");
+  canvas.style.cursor = "";
   canvas.setPointerCapture(event.pointerId);
 });
 
@@ -5066,6 +6915,7 @@ function stopDragging(event) {
   state.dragging = false;
   state.dragPointerId = null;
   canvas.classList.remove("dragging");
+  updateHoveredGroundItemFromPointer();
 
   if (canvas.hasPointerCapture(event.pointerId)) {
     canvas.releasePointerCapture(event.pointerId);
@@ -5088,6 +6938,10 @@ canvas.addEventListener("auxclick", (event) => {
 });
 canvas.addEventListener("pointerleave", () => {
   state.hover = null;
+  state.pointerInsideCanvas = false;
+  state.hoveredGroundItem = null;
+  canvas.classList?.remove?.("item-hover");
+  canvas.style.cursor = "";
   hoverZoneReadout.textContent = "--";
   hoverReadout.hidden = true;
 });
@@ -5124,7 +6978,30 @@ function directionFromKey(key) {
   return moves[key];
 }
 
-window.addEventListener("keydown", (event) => {
+function handleGameKeyDown(event) {
+  if (event.key === "Escape") {
+    if (state.inventoryContextSlot !== null) {
+      event.preventDefault();
+      closeInventoryContextMenu();
+      return;
+    }
+    if (state.inventoryOpen) {
+      event.preventDefault();
+      setInventoryOpen(false);
+      return;
+    }
+  }
+
+  if (state.playerDead || state.playerEscaped) {
+    return;
+  }
+
+  if (event.key === "f" || event.key === "F") {
+    event.preventDefault();
+    interactWithWorld();
+    return;
+  }
+
   const target = event.target;
   if (
     target instanceof HTMLInputElement ||
@@ -5134,7 +7011,9 @@ window.addEventListener("keydown", (event) => {
     return;
   }
 
-  if (state.playerCaught) {
+  if (event.key === "e" || event.key === "E") {
+    event.preventDefault();
+    toggleInventory();
     return;
   }
 
@@ -5158,7 +7037,9 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     startMovement(direction);
   }
-});
+}
+
+window.addEventListener("keydown", handleGameKeyDown);
 
 window.addEventListener("keyup", (event) => {
   if (event.key === "Control") {
@@ -5187,5 +7068,5 @@ window.addEventListener("blur", stopAllMovement);
 
 new ResizeObserver(resizeCanvas).observe(mapRegion);
 applyLanguage(state.language);
-setSeed(state.seed);
+setSeed(makeRandomSeed());
 startEntitySimulation();
