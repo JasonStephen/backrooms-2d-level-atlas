@@ -159,6 +159,12 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
     "#audioToggleValue": createElement(),
     "#audioVolumeInput": createElement("55"),
     "#audioVolumeValue": createElement(),
+    "#soundCueToggle": createElement(),
+    "#soundCueToggleValue": createElement(),
+    "#soundCueIndicator": createElement(),
+    "#soundCueLabel": createElement(),
+    "#soundCueDirection": createElement(),
+    ".sound-cue-symbol": createElement(),
     "#enemyDensitySelect": createElement("few"),
     "#exitGuidanceToggle": createElement(),
     "#exitGuidanceValue": createElement(),
@@ -193,6 +199,7 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
     "#inventoryPanel": createElement(),
     "#inventoryCloseButton": createElement(),
     "#inventorySlots": createElement(),
+    "#inventoryHotbar": createElement(),
     "#inventoryContextMenu": createElement(),
     "#inventoryUseButton": createElement(),
     "#inventoryDropButton": createElement(),
@@ -203,11 +210,17 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
     element.dataset.inventorySlot = String(index);
     return element;
   });
+  const hotbarSlotElements = Array.from({ length: 4 }, (_, index) => {
+    const element = createElement();
+    element.dataset.hotbarSlot = String(index);
+    return element;
+  });
   for (const stat of ["health", "sanity", "energy"]) {
     elements[`#${stat}Bar`].parentElement = elements[`#${stat}Progress`];
   }
 
   elements["#audioToggle"].checked = true;
+  elements["#soundCueToggle"].checked = true;
   elements["#mapCanvas"].getContext = () => drawingContext;
   elements["#fogCanvas"].getContext = () => fogDrawingContext;
   elements["#noiseCanvas"].getContext = () => noiseDrawingContext;
@@ -244,9 +257,9 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
         return elements[selector] ?? createElement();
       },
       querySelectorAll(selector) {
-        return selector === "[data-inventory-slot]"
-          ? inventorySlotElements
-          : [];
+        if (selector === "[data-inventory-slot]") return inventorySlotElements;
+        if (selector === "[data-hotbar-slot]") return hotbarSlotElements;
+        return [];
       },
     },
     window: {
@@ -300,6 +313,7 @@ function createRuntime({ offscreenCanvas = false, domCanvas = false } = {}) {
     },
     elements,
     inventorySlotElements,
+    hotbarSlotElements,
     drawingCommands,
     fogCommands,
     noiseCommands,
@@ -708,38 +722,35 @@ test("map panning uses the right mouse button and suppresses browser context men
   assert.equal(runtime.run("state.cameraY"), runtime.run("state.playerY"));
 });
 
-test("wheel zoom eases toward its target while keeping the pointer world position fixed", () => {
+test("wheel zoom eases toward its target while keeping the player centered", () => {
   const runtime = createRuntime();
   const initialZoom = runtime.run("INITIAL_ZOOM");
   const result = JSON.parse(
     runtime.run(`(() => {
-      state.width = 0;
-      state.height = 0;
+      state.width = 800;
+      state.height = 600;
+      state.playerX = 12.25;
+      state.playerY = -7.75;
       state.zoom = INITIAL_ZOOM;
       state.zoomTarget = INITIAL_ZOOM;
-      state.cameraX = 0.5;
-      state.cameraY = 0.5;
-      const pointerX = 70;
-      const pointerY = 45;
-      const anchorBefore = {
-        x: toWorldX(pointerX),
-        y: toWorldY(pointerY),
-      };
+      state.cameraX = state.playerX + 5;
+      state.cameraY = state.playerY - 3;
 
-      queueZoom(pointerX, pointerY, 1.16);
+      queueZoom(1.16);
       const target = state.zoomTarget;
       advanceZoomEasing(16, state.zoomAnimationToken);
       const afterFirstFrame = {
         zoom: state.zoom,
-        x: toWorldX(pointerX),
-        y: toWorldY(pointerY),
+        cameraX: state.cameraX,
+        cameraY: state.cameraY,
+        playerScreenX: toScreenX(state.playerX),
+        playerScreenY: toScreenY(state.playerY),
       };
       stopZoomEasing();
 
       return JSON.stringify({
         target,
         afterFirstFrame,
-        anchorBefore,
         frame: state.zoomAnimationFrame,
         zoomTarget: state.zoomTarget,
       });
@@ -748,8 +759,10 @@ test("wheel zoom eases toward its target while keeping the pointer world positio
 
   assert.ok(result.afterFirstFrame.zoom > initialZoom);
   assert.ok(result.afterFirstFrame.zoom < result.target);
-  assert.ok(Math.abs(result.afterFirstFrame.x - result.anchorBefore.x) < 1e-9);
-  assert.ok(Math.abs(result.afterFirstFrame.y - result.anchorBefore.y) < 1e-9);
+  assert.equal(result.afterFirstFrame.cameraX, 12.25);
+  assert.equal(result.afterFirstFrame.cameraY, -7.75);
+  assert.equal(result.afterFirstFrame.playerScreenX, 400);
+  assert.equal(result.afterFirstFrame.playerScreenY, 300);
   assert.equal(result.frame, 0);
   assert.equal(result.zoomTarget, result.afterFirstFrame.zoom);
 });
@@ -1043,6 +1056,77 @@ test("sound controls update mute state and volume without affecting the noise mo
   assert.equal(result.noise, 0.48);
 });
 
+test("sound cues show nearby external direction and hide own or disabled sounds", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(`(() => {
+      state.width = 800;
+      state.height = 600;
+      state.zoom = 30;
+      state.playerX = 0;
+      state.playerY = 0;
+      state.cameraX = 0;
+      state.cameraY = 0;
+      state.soundCueEnabled = true;
+      const ownSound = {
+        id: 1,
+        source: "player",
+        originX: -2,
+        originY: 0,
+        timestamp: 100,
+        intensity: 1,
+        range: 10,
+        frontier: [],
+      };
+      const entitySound = {
+        id: 2,
+        source: "entity",
+        originX: 4,
+        originY: 0,
+        timestamp: 100,
+        intensity: 1,
+        range: 10,
+        frontier: [],
+      };
+      state.noiseEvents = [ownSound, entitySound];
+      const cue = syncSoundCue(100);
+      const visible = {
+        eventId: cue?.event.id,
+        hidden: document.querySelector("#soundCueIndicator").hidden,
+        direction: document.querySelector("#soundCueDirection").textContent,
+        left: document.querySelector("#soundCueIndicator").style.left,
+        top: document.querySelector("#soundCueIndicator").style.top,
+        arrow: document.querySelector(".sound-cue-symbol").style.transform,
+      };
+
+      state.noiseEvents = [ownSound];
+      syncSoundCue(100);
+      const ownHidden = document.querySelector("#soundCueIndicator").hidden;
+
+      const toggle = document.querySelector("#soundCueToggle");
+      toggle.checked = false;
+      applySoundCueSetting();
+      return JSON.stringify({
+        visible,
+        ownHidden,
+        enabled: state.soundCueEnabled,
+        toggleLabel: document.querySelector("#soundCueToggleValue").textContent,
+        disabledHidden: document.querySelector("#soundCueIndicator").hidden,
+      });
+    })()`),
+  );
+
+  assert.equal(result.visible.eventId, 2);
+  assert.equal(result.visible.hidden, false);
+  assert.equal(result.visible.direction, "东 · 4.0 格");
+  assert.ok(Number.parseFloat(result.visible.left) > 400);
+  assert.equal(Number.parseFloat(result.visible.top), 300);
+  assert.match(result.visible.arrow, /1\.5707/);
+  assert.equal(result.ownHidden, true);
+  assert.equal(result.enabled, false);
+  assert.equal(result.toggleLabel, "关闭");
+  assert.equal(result.disabledHidden, true);
+});
 test("entity footsteps use the player movement sound profiles with an entity source", () => {
   const runtime = createRuntime();
   const result = JSON.parse(
@@ -2736,7 +2820,7 @@ test("F interaction honors hovered item, full-bag exit fallback, exit, then near
   assert.deepEqual(result.nearestPickup, { picked: 1, escaped: 0 });
 });
 
-test("E inventory stays non-modal, right click opens the menu, and Escape closes in order", () => {
+test("E inventory is modal, hotbar selection and use work, and Escape closes in order", () => {
   const runtime = createRuntime();
   const press = (key) =>
     runtime.run(
@@ -2746,7 +2830,7 @@ test("E inventory stays non-modal, right click opens the menu, and Escape closes
   press("E");
   assert.equal(runtime.run("state.inventoryOpen"), true);
   press("w");
-  assert.equal(runtime.run('state.movingDirections.has("north")'), true);
+  assert.equal(runtime.run('state.movingDirections.has("north")'), false);
   runtime.run('addItemToInventory("medkit")');
   runtime.inventorySlotElements[0].dispatch("contextmenu", {
     clientX: 200,
@@ -2760,6 +2844,23 @@ test("E inventory stays non-modal, right click opens the menu, and Escape closes
   assert.equal(runtime.run("state.inventoryOpen"), true);
   press("Escape");
   assert.equal(runtime.run("state.inventoryOpen"), false);
+  press("3");
+  assert.equal(runtime.run("state.selectedInventorySlot"), 2);
+  assert.equal(runtime.hotbarSlotElements[2].classList.contains("is-selected"), true);
+  runtime.hotbarSlotElements[1].dispatch("click", {});
+  assert.equal(runtime.run("state.selectedInventorySlot"), 1);
+  runtime.run('state.health = 20; addItemToInventory("medkit")');
+  runtime.hotbarSlotElements[0].dispatch("contextmenu", {
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(runtime.run("state.selectedInventorySlot"), 0);
+  assert.equal(runtime.run("state.inventory[0]"), null);
+  assert.equal(runtime.run("state.interactionToastKey"), "itemUsed");
+
+  runtime.run('state.health = 20; addItemToInventory("medkit")');
+  runtime.hotbarSlotElements[0].dispatch("dblclick", { preventDefault() {} });
+  assert.equal(runtime.run("state.inventory[0]"), null);
 });
 
 test("HUD text and bars track true values while glowing items draw a yellow radial glow", () => {

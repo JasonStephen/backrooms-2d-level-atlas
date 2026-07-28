@@ -8,7 +8,7 @@
       content="可无限延展的 Level 0 后室地图生成器。"
     />
     <title>Level 0 Atlas</title>
-    <link rel="stylesheet" href="styles.css?v=survival-inventory-v1" />
+    <link rel="stylesheet" href="styles.css?v=survival-hud-v4" />
   </head>
   <body>
     <div class="app-shell">
@@ -128,7 +128,7 @@
             id="inventoryPanel"
             class="inventory-panel"
             role="dialog"
-            aria-modal="false"
+            aria-modal="true"
             aria-labelledby="inventoryTitle"
             hidden
           >
@@ -163,6 +163,26 @@
               </button>
             </div>
           </section>
+
+          <nav
+            id="inventoryHotbar"
+            class="inventory-hotbar"
+            aria-label="快捷物品栏"
+            data-i18n-aria-label="inventoryHotbar"
+          >
+            <button type="button" class="hotbar-slot is-selected" data-hotbar-slot="0" aria-label="快捷栏槽位 1" aria-pressed="true">
+              <span class="inventory-slot-number" aria-hidden="true">1</span>
+            </button>
+            <button type="button" class="hotbar-slot" data-hotbar-slot="1" aria-label="快捷栏槽位 2" aria-pressed="false">
+              <span class="inventory-slot-number" aria-hidden="true">2</span>
+            </button>
+            <button type="button" class="hotbar-slot" data-hotbar-slot="2" aria-label="快捷栏槽位 3" aria-pressed="false">
+              <span class="inventory-slot-number" aria-hidden="true">3</span>
+            </button>
+            <button type="button" class="hotbar-slot" data-hotbar-slot="3" aria-label="快捷栏槽位 4" aria-pressed="false">
+              <span class="inventory-slot-number" aria-hidden="true">4</span>
+            </button>
+          </nav>
 
           <div
             id="inventoryContextMenu"
@@ -199,6 +219,21 @@
             aria-atomic="true"
             hidden
           ></div>
+
+          <div
+            id="soundCueIndicator"
+            class="sound-cue-indicator"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            hidden
+          >
+            <span class="sound-cue-symbol" aria-hidden="true">↑</span>
+            <span class="sound-cue-copy">
+              <strong id="soundCueLabel" data-i18n="soundCueDetected">听到声音</strong>
+              <small id="soundCueDirection">--</small>
+            </span>
+          </div>
 
           <div class="move-pad" aria-label="移动控制">
             <button type="button" class="move-button north" data-move="north" aria-label="向上移动" title="向上移动">^</button>
@@ -392,6 +427,13 @@
                   <output id="audioVolumeValue">55%</output>
                 </span>
               </label>
+              <label class="setting-field" for="soundCueToggle">
+                <span data-i18n="soundCue">声音提示</span>
+                <span class="sound-toggle-control">
+                  <input id="soundCueToggle" type="checkbox" checked />
+                  <output id="soundCueToggleValue" data-i18n="soundOn">开启</output>
+                </span>
+              </label>
               <label class="setting-field" for="enemyDensitySelect">
                 <span data-i18n="enemyDensity">ENEMY DIFFICULTY</span>
                 <select id="enemyDensitySelect" aria-label="Enemy difficulty">
@@ -543,6 +585,6 @@
       </div>
     </section>
 
-    <script src="app.js?v=survival-inventory-v1"></script>
+    <script src="app.js?v=survival-hud-v4"></script>
   </body>
 </html>

@@ -93,6 +93,17 @@ const SOUND_MAX_BOUNCES = 1;
 const SOUND_MAX_SEGMENTS = SOUND_RAY_COUNT * (SOUND_MAX_BOUNCES + 2);
 const SOUND_EVENT_LIFETIME = 1250;
 const SOUND_MAX_EVENTS = 12;
+const SOUND_CUE_MIN_ENERGY = 0.04;
+const SOUND_CUE_DIRECTION_KEYS = [
+  "soundDirectionEast",
+  "soundDirectionSoutheast",
+  "soundDirectionSouth",
+  "soundDirectionSouthwest",
+  "soundDirectionWest",
+  "soundDirectionNorthwest",
+  "soundDirectionNorth",
+  "soundDirectionNortheast",
+];
 const NOISE_HIGHLIGHT_MIN_SPEED = 0.025;
 const NOISE_RETRACTION_DURATION = 280;
 const MAX_CACHED_CHUNKS = 360;
@@ -322,6 +333,16 @@ const I18N = {
     soundOn: "ON",
     soundOff: "OFF",
     soundVolume: "SOUND VOLUME",
+    soundCue: "SOUND CUES",
+    soundCueDetected: "SOUND DETECTED",
+    soundDirectionEast: "EAST",
+    soundDirectionSoutheast: "SOUTHEAST",
+    soundDirectionSouth: "SOUTH",
+    soundDirectionSouthwest: "SOUTHWEST",
+    soundDirectionWest: "WEST",
+    soundDirectionNorthwest: "NORTHWEST",
+    soundDirectionNorth: "NORTH",
+    soundDirectionNortheast: "NORTHEAST",
     enemyDensity: "GAME DIFFICULTY",
     enemyNone: "PEACEFUL",
     enemyFew: "EASY",
@@ -345,6 +366,7 @@ const I18N = {
     inventoryTitle: "INVENTORY",
     inventoryCapacity: "4 SLOTS",
     inventoryHint: "E TO CLOSE · RIGHT-CLICK AN ITEM",
+    inventoryHotbar: "QUICK BAR",
     inventoryEmptySlot: "EMPTY",
     inventoryUse: "USE",
     inventoryDrop: "DROP",
@@ -431,6 +453,16 @@ const I18N = {
     soundOn: "开启",
     soundOff: "关闭",
     soundVolume: "音量",
+    soundCue: "声音提示",
+    soundCueDetected: "听到声音",
+    soundDirectionEast: "东",
+    soundDirectionSoutheast: "东南",
+    soundDirectionSouth: "南",
+    soundDirectionSouthwest: "西南",
+    soundDirectionWest: "西",
+    soundDirectionNorthwest: "西北",
+    soundDirectionNorth: "北",
+    soundDirectionNortheast: "东北",
     enemyDensity: "游戏难度",
     enemyNone: "和平",
     enemyFew: "简单",
@@ -454,6 +486,7 @@ const I18N = {
     inventoryTitle: "背包",
     inventoryCapacity: "4 格",
     inventoryHint: "按 E 关闭 · 右键点击物品",
+    inventoryHotbar: "快捷物品栏",
     inventoryEmptySlot: "空",
     inventoryUse: "使用",
     inventoryDrop: "丢弃",
@@ -558,6 +591,11 @@ const audioToggle = document.querySelector("#audioToggle");
 const audioToggleReadout = document.querySelector("#audioToggleValue");
 const audioVolumeInput = document.querySelector("#audioVolumeInput");
 const audioVolumeReadout = document.querySelector("#audioVolumeValue");
+const soundCueToggle = document.querySelector("#soundCueToggle");
+const soundCueToggleReadout = document.querySelector("#soundCueToggleValue");
+const soundCueIndicator = document.querySelector("#soundCueIndicator");
+const soundCueSymbol = document.querySelector(".sound-cue-symbol");
+const soundCueDirection = document.querySelector("#soundCueDirection");
 const enemyDensitySelect = document.querySelector("#enemyDensitySelect");
 const exitGuidanceToggle = document.querySelector("#exitGuidanceToggle");
 const exitGuidanceReadout = document.querySelector("#exitGuidanceValue");
@@ -609,6 +647,8 @@ const inventoryPanel = document.querySelector("#inventoryPanel");
 const inventoryCloseButton = document.querySelector("#inventoryCloseButton");
 const inventorySlots = document.querySelector("#inventorySlots");
 const inventorySlotElements = document.querySelectorAll("[data-inventory-slot]");
+const inventoryHotbar = document.querySelector("#inventoryHotbar");
+const hotbarSlotElements = document.querySelectorAll("[data-hotbar-slot]");
 const inventoryContextMenu = document.querySelector("#inventoryContextMenu");
 const inventoryUseButton = document.querySelector("#inventoryUseButton");
 const inventoryDropButton = document.querySelector("#inventoryDropButton");
@@ -635,10 +675,6 @@ const state = {
   zoomAnimationFrame: 0,
   zoomAnimationLastTimestamp: 0,
   zoomAnimationToken: 0,
-  zoomAnchorWorldX: 0.5,
-  zoomAnchorWorldY: 0.5,
-  zoomAnchorScreenX: 0,
-  zoomAnchorScreenY: 0,
   hover: null,
   renderQueued: false,
   renderFrameRate: 0,
@@ -673,6 +709,7 @@ const state = {
   noiseRetractionFrame: 0,
   audioEnabled: audioToggle.checked,
   audioVolume: clamp(Number(audioVolumeInput.value) || 0, 0, 100) / 100,
+  soundCueEnabled: soundCueToggle.checked,
   audioContext: null,
   perspectiveMode: false,
   visibleTiles: new Set(),
@@ -711,6 +748,7 @@ const state = {
   inventory: Array(INVENTORY_CAPACITY).fill(null),
   inventoryOpen: false,
   inventoryContextSlot: null,
+  selectedInventorySlot: 0,
   hoveredGroundItem: null,
   pointerScreenX: 0,
   pointerScreenY: 0,
@@ -1239,6 +1277,72 @@ function setInventorySlotContent(element, slotIndex, config, quantity = 0) {
   element.replaceChildren(...children);
 }
 
+function syncHotbarUi() {
+  inventoryHotbar?.setAttribute?.(
+    "aria-label",
+    t("inventoryHotbar") +
+      " " +
+      state.inventory.filter(Boolean).length +
+      "/" +
+      INVENTORY_CAPACITY,
+  );
+  Array.from(hotbarSlotElements ?? []).forEach((element, elementIndex) => {
+    const slotIndex = Number(element?.dataset?.hotbarSlot ?? elementIndex);
+    const entry = state.inventory[slotIndex] ?? null;
+    const config = getItemConfig(entry);
+    const isSelected = slotIndex === state.selectedInventorySlot;
+    if (isSelected) {
+      element.classList?.add?.("is-selected");
+    } else {
+      element.classList?.remove?.("is-selected");
+    }
+    element.setAttribute?.("aria-pressed", isSelected ? "true" : "false");
+
+    if (!entry || !config) {
+      setInventorySlotContent(element, slotIndex, null);
+      element.dataset.itemId = "";
+      element.dataset.quantity = "0";
+      element.dataset.itemGlow = "false";
+      element.setAttribute?.("aria-label", t("inventoryEmptySlot"));
+      element.setAttribute?.(
+        "title",
+        String(slotIndex + 1) + " · " + t("inventoryEmptySlot"),
+      );
+      element.classList?.remove?.("has-item");
+      element.classList?.remove?.("is-glowing");
+      element.style?.setProperty?.("--item-color", "transparent");
+      element.style?.setProperty?.("--item-glow-color", "transparent");
+      return;
+    }
+
+    const quantity = Math.max(1, Number(entry.quantity) || 1);
+    const quantityLabel = quantity > 1 ? " ×" + quantity : "";
+    setInventorySlotContent(element, slotIndex, config, quantity);
+    element.dataset.itemId = config.id;
+    element.dataset.quantity = String(quantity);
+    element.dataset.itemGlow = config.glowColor ? "true" : "false";
+    element.setAttribute?.(
+      "aria-label",
+      t(config.nameKey) + quantityLabel,
+    );
+    element.setAttribute?.(
+      "title",
+      String(slotIndex + 1) + " · " + t(config.nameKey) + quantityLabel,
+    );
+    element.classList?.add?.("has-item");
+    if (config.glowColor) {
+      element.classList?.add?.("is-glowing");
+    } else {
+      element.classList?.remove?.("is-glowing");
+    }
+    element.style?.setProperty?.("--item-color", config.color);
+    element.style?.setProperty?.(
+      "--item-glow-color",
+      config.glowColor ?? "transparent",
+    );
+  });
+}
+
 function syncInventoryUi() {
   if (inventoryPanel) {
     inventoryPanel.hidden = !state.inventoryOpen;
@@ -1247,6 +1351,7 @@ function syncInventoryUi() {
       state.inventoryOpen ? "false" : "true",
     );
   }
+  mapRegion?.classList?.toggle?.("inventory-is-open", state.inventoryOpen);
   inventorySlots?.setAttribute?.(
     "aria-label",
     `${t("inventory")} ${state.inventory.filter(Boolean).length}/${INVENTORY_CAPACITY}`,
@@ -1291,6 +1396,8 @@ function syncInventoryUi() {
       config.glowColor ?? "transparent",
     );
   });
+
+  syncHotbarUi();
 
   const contextSlot = state.inventoryContextSlot;
   const contextEntry =
@@ -1337,6 +1444,11 @@ function openInventoryContextMenu(slotIndex, clientX = 0, clientY = 0) {
 function setInventoryOpen(open) {
   const nextOpen = Boolean(open) && !state.playerDead && !state.playerEscaped;
   state.inventoryOpen = nextOpen;
+  if (nextOpen) {
+    stopAllMovement();
+    state.crouching = false;
+    state.sprinting = false;
+  }
   if (!nextOpen) {
     state.inventoryContextSlot = null;
     if (inventoryContextMenu) {
@@ -1349,6 +1461,26 @@ function setInventoryOpen(open) {
 
 function toggleInventory() {
   return setInventoryOpen(!state.inventoryOpen);
+}
+
+function selectInventorySlot(slotIndex) {
+  if (
+    !Number.isInteger(slotIndex) ||
+    slotIndex < 0 ||
+    slotIndex >= INVENTORY_CAPACITY
+  ) {
+    return false;
+  }
+  state.selectedInventorySlot = slotIndex;
+  syncInventoryUi();
+  return true;
+}
+
+function useHotbarSlot(slotIndex) {
+  if (!selectInventorySlot(slotIndex)) {
+    return false;
+  }
+  return useInventorySlot(slotIndex);
 }
 
 function findInventorySpace(configId) {
@@ -1510,6 +1642,7 @@ function applyLanguage(nextLanguage) {
   customFrameRateInput.setAttribute("aria-label", t("customFrameRate"));
   audioToggle.setAttribute("aria-label", t("sound"));
   audioVolumeInput.setAttribute("aria-label", t("soundVolume"));
+  soundCueToggle.setAttribute("aria-label", t("soundCue"));
   exitGuidanceToggle.setAttribute("aria-label", t("exitGuidance"));
   failureRestartButton.setAttribute("aria-label", t("restart"));
   successRestartButton.setAttribute("aria-label", t("restart"));
@@ -1519,6 +1652,7 @@ function applyLanguage(nextLanguage) {
   updateBiomeSliderReadouts();
   updateRenderRateControls();
   updateAudioControls();
+  updateSoundCueControl();
   updateExitGuidanceControl();
   syncVitalsHud();
   syncFailureMessage();
@@ -1541,6 +1675,20 @@ function applyAudioSettings() {
   state.audioEnabled = audioToggle.checked;
   state.audioVolume = clamp(Number(audioVolumeInput.value) || 0, 0, 100) / 100;
   updateAudioControls();
+  render();
+}
+
+function updateSoundCueControl() {
+  soundCueToggle.checked = state.soundCueEnabled;
+  soundCueToggleReadout.textContent = t(
+    state.soundCueEnabled ? "soundOn" : "soundOff",
+  );
+}
+
+function applySoundCueSetting() {
+  state.soundCueEnabled = soundCueToggle.checked;
+  updateSoundCueControl();
+  syncSoundCue();
   render();
 }
 
@@ -2818,6 +2966,139 @@ function pruneNoiseEvents(timestamp) {
   );
 }
 
+function soundCueForEvent(event) {
+  if (!event || event.source === "player") {
+    return null;
+  }
+
+  const deltaX = event.originX - state.playerX;
+  const deltaY = event.originY - state.playerY;
+  const distance = Math.hypot(deltaX, deltaY);
+  if (distance > event.range) {
+    return null;
+  }
+
+  const angle = Math.atan2(deltaY, deltaX);
+  let nearestRay = null;
+  let nearestAngleDifference = Infinity;
+  for (const ray of event.frontier ?? []) {
+    const difference = Math.abs(
+      Math.atan2(Math.sin(ray.angle - angle), Math.cos(ray.angle - angle)),
+    );
+    if (difference < nearestAngleDifference) {
+      nearestRay = ray;
+      nearestAngleDifference = difference;
+    }
+  }
+
+  const energy =
+    distance < 0.001
+      ? event.intensity
+      : nearestRay
+        ? getNoiseRayEnergyAtDistance(nearestRay, distance, event.intensity)
+        : event.intensity * Math.exp(-SOUND_DISTANCE_DECAY * distance);
+  if (energy < SOUND_CUE_MIN_ENERGY) {
+    return null;
+  }
+
+  return { event, angle, distance, energy };
+}
+
+function strongestAudibleSoundCue(timestamp) {
+  let strongest = null;
+  for (const event of state.noiseEvents) {
+    const age = timestamp - event.timestamp;
+    if (age < 0 || age >= SOUND_EVENT_LIFETIME) {
+      continue;
+    }
+
+    const cue = soundCueForEvent(event);
+    if (!cue) {
+      continue;
+    }
+
+    const recency = 1 - (age / SOUND_EVENT_LIFETIME) * 0.25;
+    const score = cue.energy * recency;
+    if (!strongest || score > strongest.score) {
+      strongest = { ...cue, score };
+    }
+  }
+  return strongest;
+}
+
+function soundCueDirectionKey(angle) {
+  const normalizedAngle = (angle + Math.PI * 2) % (Math.PI * 2);
+  const index =
+    Math.round(normalizedAngle / (Math.PI / 4)) %
+    SOUND_CUE_DIRECTION_KEYS.length;
+  return SOUND_CUE_DIRECTION_KEYS[index];
+}
+
+function hideSoundCue() {
+  soundCueIndicator.hidden = true;
+  soundCueIndicator.dataset.eventId = "";
+}
+
+function positionSoundCue(cue) {
+  const playerScreenX = toScreenX(state.playerX);
+  const playerScreenY = toScreenY(state.playerY);
+  const radiusX = Math.min(190, Math.max(96, state.width * 0.25));
+  const radiusY = Math.min(125, Math.max(72, state.height * 0.22));
+  const halfWidth = Math.min(88, Math.max(64, state.width * 0.2));
+  const x = clamp(
+    playerScreenX + Math.cos(cue.angle) * radiusX,
+    halfWidth,
+    state.width - halfWidth,
+  );
+  const y = clamp(
+    playerScreenY + Math.sin(cue.angle) * radiusY,
+    48,
+    state.height - 100,
+  );
+
+  soundCueIndicator.style.left = Math.round(x) + "px";
+  soundCueIndicator.style.top = Math.round(y) + "px";
+  soundCueSymbol.style.transform =
+    "rotate(" + (cue.angle + Math.PI / 2) + "rad)";
+}
+
+function syncSoundCue(timestamp = performance.now()) {
+  if (
+    !state.soundCueEnabled ||
+    state.playerDead ||
+    state.playerEscaped ||
+    state.inventoryOpen ||
+    !state.width ||
+    !state.height
+  ) {
+    hideSoundCue();
+    return null;
+  }
+
+  const cue = strongestAudibleSoundCue(timestamp);
+  if (!cue) {
+    hideSoundCue();
+    return null;
+  }
+
+  const direction = t(soundCueDirectionKey(cue.angle));
+  const detail =
+    direction +
+    " · " +
+    cue.distance.toFixed(1) +
+    " " +
+    t("noiseTiles");
+  soundCueDirection.textContent = detail;
+  soundCueIndicator.setAttribute(
+    "aria-label",
+    t("soundCueDetected") + ": " + detail,
+  );
+  soundCueIndicator.dataset.eventId = String(cue.event.id);
+  positionSoundCue(cue);
+  soundCueIndicator.hidden = false;
+  return cue;
+}
+
 function resetNoise() {
   if (
     state.noiseRetractionFrame &&
@@ -2829,6 +3110,7 @@ function resetNoise() {
   state.movementNoiseDistance = 0;
   state.noiseLastEvent = null;
   state.noiseEvents = [];
+  hideSoundCue();
   state.noiseField = null;
   state.noiseFieldSignature = "";
   state.noiseDisplayField = null;
@@ -4785,15 +5067,16 @@ function renderNow(timestamp) {
       : instantaneousFps;
   }
   state.lastRenderTimestamp = timestamp;
-  pruneNoiseEvents(performance.now());
 
   const renderStarted = performance.now();
+  pruneNoiseEvents(renderStarted);
   const bounds = visibleBounds();
   if (!state.perspectiveMode) {
     updateVisibility();
   }
   updateHoveredGroundItemFromPointer();
   syncInteractionToast();
+  syncSoundCue(renderStarted);
   state.renderTileWidth = bounds.right - bounds.left + 1;
   state.renderTileHeight = bounds.bottom - bounds.top + 1;
   context.clearRect(0, 0, state.width, state.height);
@@ -4855,13 +5138,9 @@ function stopZoomEasing() {
   state.zoomTarget = state.zoom;
 }
 
-function setCameraForZoomAnchor() {
-  state.cameraX =
-    state.zoomAnchorWorldX -
-    (state.zoomAnchorScreenX - state.width / 2) / state.zoom;
-  state.cameraY =
-    state.zoomAnchorWorldY -
-    (state.zoomAnchorScreenY - state.height / 2) / state.zoom;
+function centerCameraOnPlayerForZoom() {
+  state.cameraX = state.playerX;
+  state.cameraY = state.playerY;
 }
 
 function advanceZoomEasing(timestamp, token) {
@@ -4877,12 +5156,12 @@ function advanceZoomEasing(timestamp, token) {
   const blend = 1 - Math.exp(-ZOOM_EASING_SPEED * deltaSeconds);
   state.zoom += (state.zoomTarget - state.zoom) * blend;
   state.zoomAnimationLastTimestamp = timestamp;
-  setCameraForZoomAnchor();
+  centerCameraOnPlayerForZoom();
   render();
 
   if (Math.abs(state.zoomTarget - state.zoom) <= 0.01) {
     state.zoom = state.zoomTarget;
-    setCameraForZoomAnchor();
+    centerCameraOnPlayerForZoom();
     state.zoomAnimationFrame = 0;
     state.zoomAnimationLastTimestamp = 0;
     render();
@@ -4894,11 +5173,8 @@ function advanceZoomEasing(timestamp, token) {
   });
 }
 
-function queueZoom(pointerX, pointerY, factor) {
-  state.zoomAnchorWorldX = toWorldX(pointerX);
-  state.zoomAnchorWorldY = toWorldY(pointerY);
-  state.zoomAnchorScreenX = pointerX;
-  state.zoomAnchorScreenY = pointerY;
+function queueZoom(factor) {
+  centerCameraOnPlayerForZoom();
   state.zoomTarget = clamp(state.zoomTarget * factor, MIN_ZOOM, MAX_ZOOM);
 
   if (state.zoomAnimationFrame) {
@@ -6790,6 +7066,7 @@ renderRateSelect.addEventListener("change", applyRenderRate);
 customFrameRateInput.addEventListener("change", applyRenderRate);
 audioToggle.addEventListener("change", applyAudioSettings);
 audioVolumeInput.addEventListener("input", applyAudioSettings);
+soundCueToggle.addEventListener("change", applySoundCueSetting);
 exitGuidanceToggle.addEventListener("change", () => {
   setExitGuidance(exitGuidanceToggle.checked);
 });
@@ -6838,6 +7115,21 @@ Array.from(inventorySlotElements ?? []).forEach((element, elementIndex) => {
       event.clientX,
       event.clientY,
     );
+  });
+});
+Array.from(hotbarSlotElements ?? []).forEach((element, elementIndex) => {
+  const slotIndex = Number(element?.dataset?.hotbarSlot ?? elementIndex);
+  element.addEventListener("click", () => {
+    selectInventorySlot(slotIndex);
+  });
+  element.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    event.stopPropagation?.();
+    useHotbarSlot(slotIndex);
+  });
+  element.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    useHotbarSlot(slotIndex);
   });
 });
 document.addEventListener?.("pointerdown", (event) => {
@@ -6950,11 +7242,8 @@ canvas.addEventListener(
   "wheel",
   (event) => {
     event.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    const pointerX = event.clientX - rect.left;
-    const pointerY = event.clientY - rect.top;
     const factor = event.deltaY > 0 ? 0.86 : 1.16;
-    queueZoom(pointerX, pointerY, factor);
+    queueZoom(factor);
   },
   { passive: false },
 );
@@ -6996,6 +7285,14 @@ function handleGameKeyDown(event) {
     return;
   }
 
+  if (state.inventoryOpen) {
+    if (event.key === "e" || event.key === "E") {
+      event.preventDefault();
+      setInventoryOpen(false);
+    }
+    return;
+  }
+
   if (event.key === "f" || event.key === "F") {
     event.preventDefault();
     interactWithWorld();
@@ -7008,6 +7305,17 @@ function handleGameKeyDown(event) {
     target instanceof HTMLButtonElement ||
     target instanceof HTMLSelectElement
   ) {
+    return;
+  }
+
+  const numericSlot = Number(event.key) - 1;
+  if (
+    Number.isInteger(numericSlot) &&
+    numericSlot >= 0 &&
+    numericSlot < INVENTORY_CAPACITY
+  ) {
+    event.preventDefault();
+    selectInventorySlot(numericSlot);
     return;
   }
 
