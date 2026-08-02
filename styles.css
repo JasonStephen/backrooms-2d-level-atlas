@@ -1731,3 +1731,91 @@ dd {
     animation: none;
   }
 }
+
+/* The map owns the full workspace; configuration is available on demand. */
+.workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-button {
+  height: 35px;
+  flex: 0 0 auto;
+  padding: 0 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.settings-panel {
+  position: fixed;
+  z-index: 30;
+  top: 80px;
+  right: 22px;
+  width: min(360px, calc(100vw - 44px));
+  max-height: calc(100dvh - 102px);
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.42);
+}
+
+.settings-panel[hidden] {
+  display: none;
+}
+
+.settings-panel .sidebar-tabs,
+.settings-panel .telemetry-section,
+.settings-panel .diagnostics-section {
+  display: none;
+}
+
+.settings-panel .sidebar-view.is-active {
+  display: block;
+  overflow: visible;
+  padding: 0 16px 16px;
+}
+
+.settings-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-close-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.settings-close-button:hover,
+.settings-close-button:focus-visible {
+  color: #fff4b3;
+}
+
+@media (max-width: 800px) {
+  .topbar {
+    position: relative;
+    padding-right: 64px;
+  }
+
+  .settings-button {
+    position: absolute;
+    top: 12px;
+    right: 14px;
+  }
+
+  .workspace {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .settings-panel {
+    top: 70px;
+    right: 12px;
+    width: min(360px, calc(100vw - 24px));
+    max-height: calc(100dvh - 82px);
+  }
+}

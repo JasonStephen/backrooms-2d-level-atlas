@@ -29,12 +29,13 @@
             type="text"
             autocomplete="off"
             spellcheck="false"
-            value="level-0-liminal"
+            placeholder="level-0-..."
           />
           <button type="submit" data-i18n="apply">应用</button>
           <button type="button" id="randomSeedButton" data-i18n="random">随机</button>
           <button type="button" id="followButton" data-i18n="focus">定位</button>
         </form>
+        <button type="button" id="settingsButton" class="settings-button" aria-controls="settingsPanel" aria-expanded="false" data-i18n="settings">设置</button>
       </header>
 
       <main class="workspace">
@@ -243,7 +244,11 @@
           </div>
         </section>
 
-        <aside class="status-panel" aria-label="地图状态">
+        <aside id="settingsPanel" class="status-panel settings-panel" aria-label="游戏设置" hidden>
+          <header class="settings-panel-header">
+            <p class="panel-label" data-i18n="settings">设置</p>
+            <button type="button" id="settingsCloseButton" class="settings-close-button" aria-label="关闭设置" data-i18n-aria-label="inventoryClose">X</button>
+          </header>
           <div class="sidebar-tabs" role="tablist" aria-label="侧边栏视图">
             <button
               type="button"
@@ -364,11 +369,10 @@
           </section>
 
           <section
-            class="sidebar-view configuration-section"
+            class="sidebar-view is-active configuration-section"
             id="configurationPanel"
             role="tabpanel"
             data-sidebar-panel="configuration"
-            hidden
           >
             <p class="panel-label" data-i18n="configuration">CONFIGURATION</p>
             <form class="world-settings" id="worldSettingsForm">

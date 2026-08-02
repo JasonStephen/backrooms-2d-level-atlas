@@ -304,6 +304,7 @@ const I18N = {
   en: {
     eyebrow: "INFINITE SPACE STUDY",
     language: "Language",
+    settings: "SETTINGS",
     apply: "APPLY",
     random: "RANDOM",
     focus: "FOCUS",
@@ -424,6 +425,7 @@ const I18N = {
   zh: {
     eyebrow: "无限空间研究",
     language: "语言",
+    settings: "设置",
     apply: "应用",
     random: "随机",
     focus: "定位",
@@ -562,6 +564,10 @@ const seedForm = document.querySelector("#seedForm");
 const seedInput = document.querySelector("#seedInput");
 const randomSeedButton = document.querySelector("#randomSeedButton");
 const followButton = document.querySelector("#followButton");
+const settingsButton = document.querySelector("#settingsButton");
+const settingsPanel = document.querySelector("#settingsPanel");
+const settingsCloseButton = document.querySelector("#settingsCloseButton");
+settingsPanel.hidden = true;
 const coordinateReadout = document.querySelector("#coordinateReadout");
 const nearbyReadout = document.querySelector("#nearbyReadout");
 const seedReadout = document.querySelector("#seedReadout");
@@ -655,7 +661,7 @@ const inventoryDropButton = document.querySelector("#inventoryDropButton");
 const interactionToast = document.querySelector("#interactionToast");
 
 const state = {
-  seed: seedInput.value.trim(),
+  seed: makeRandomSeed(),
   seedHash: 0,
   playerX: 0.5,
   playerY: 0.5,
@@ -758,6 +764,8 @@ const state = {
   interactionToastUntil: 0,
   interactionToastTimer: 0,
 };
+
+seedInput.value = state.seed;
 
 function hashText(value) {
   let hash = 0x811c9dc5;
@@ -1638,6 +1646,8 @@ function applyLanguage(nextLanguage) {
 
   languageSelect.setAttribute("aria-label", t("language"));
   perspectiveToggle.setAttribute("aria-label", t("perspective"));
+  settingsButton?.setAttribute?.("aria-label", t("settings"));
+  settingsCloseButton?.setAttribute?.("aria-label", t("inventoryClose"));
   renderRateSelect.setAttribute("aria-label", t("renderRate"));
   customFrameRateInput.setAttribute("aria-label", t("customFrameRate"));
   audioToggle.setAttribute("aria-label", t("sound"));
@@ -1770,6 +1780,15 @@ function applyRenderRate() {
   render();
 }
 
+function setSettingsOpen(isOpen) {
+  const nextOpen = Boolean(isOpen);
+  settingsPanel.hidden = !nextOpen;
+  settingsButton.setAttribute("aria-expanded", String(nextOpen));
+
+  if (nextOpen) {
+    settingsCloseButton.focus();
+  }
+}
 function setSidebarView(view) {
   for (const tab of sidebarTabs) {
     const isActive = tab.dataset.sidebarTab === view;
@@ -7080,10 +7099,12 @@ for (const type of BIOME_TYPES) {
   biomeSizeInputs[type].addEventListener("input", updateBiomeSliderReadouts);
 }
 
-sidebarTabs.forEach((tab) => {
-  tab.addEventListener("click", () => {
-    setSidebarView(tab.dataset.sidebarTab);
-  });
+settingsButton.addEventListener("click", () => {
+  setSettingsOpen(settingsPanel.hidden);
+});
+
+settingsCloseButton.addEventListener("click", () => {
+  setSettingsOpen(false);
 });
 
 randomSeedButton.addEventListener("click", () => {
@@ -7268,6 +7289,12 @@ function directionFromKey(key) {
 }
 
 function handleGameKeyDown(event) {
+  if (event.key === "Escape" && !settingsPanel.hidden) {
+    event.preventDefault();
+    setSettingsOpen(false);
+    return;
+  }
+
   if (event.key === "Escape") {
     if (state.inventoryContextSlot !== null) {
       event.preventDefault();
@@ -7376,5 +7403,5 @@ window.addEventListener("blur", stopAllMovement);
 
 new ResizeObserver(resizeCanvas).observe(mapRegion);
 applyLanguage(state.language);
-setSeed(makeRandomSeed());
+setSeed(state.seed);
 startEntitySimulation();

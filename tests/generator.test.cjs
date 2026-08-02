@@ -2907,3 +2907,16 @@ test("HUD text and bars track true values while glowing items draw a yellow radi
     ),
   );
 });
+
+test("first load assigns a generated seed instead of the previous fixed seed", () => {
+  const runtime = createRuntime();
+  const result = JSON.parse(
+    runtime.run(
+      "JSON.stringify({ seed: state.seed, inputSeed: seedInput.value })",
+    ),
+  );
+
+  assert.match(result.seed, /^level-0-/);
+  assert.notEqual(result.seed, "level-0-liminal");
+  assert.equal(result.inputSeed, result.seed);
+});
